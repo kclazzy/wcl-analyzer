@@ -1693,7 +1693,7 @@ function renderRaidPeaks(P, el){
         r.my==null ? '<span style="color:var(--muted)">не дошли</span>' : r.coverage_known === false ? "нет данных об аурах" : scopeCell(r.my_raid!==undefined ? r.my_raid : r.my, r.my_self||[], true, forever),
         r.top_share==null ? "—" : pct(r.top_share,0),
         r.top_raid!==undefined ? scopeCell(r.top_raid, r.top_self||[], false) : esc((r.top_cds||[]).join(", ")||"—")]),
-        {num:[3], cls:"wide", flag:i=>{const r=V.rows[i]; return r.coverage_known !== false && r.my!=null && !r.my.length && (r.top_share||0)>=0.5;}}) + "</div>" : ""}
+        {num:[3], cls:"wide", flag:i=>{const r=V.rows[i]; return r.coverage_known !== false && r.my!=null && !(forever ? r.my : (r.my_raid ?? r.my)).length && (r.top_share||0)>=0.5;}}) + "</div>" : ""}
     ${box(TP ? `Самые тяжёлые моменты боя ${TP.guild}` : "Самые тяжёлые моменты вашего боя", (forever ? "5 секунд с наибольшим уроном. Сейв подтверждён, если его аура действовала на цель во время удара." : "5 секунд с наибольшим уроном по рейду, по ходу боя. Кулдаун засчитан, если нажат за 8 с до момента или во время него.")
         + (!forever && (X.heaviest_mrt||[]).length ? " Заметка MRT с этими нажатиями (сейвы рейда и кулдауны лекарей, у каждой строки — время первого нажатия) — здесь, если она подробнее плана сейвов." : ""),
       table(["Когда","Урон за 5 с","Доля боя","Механики",forever ? "Активные личные сейвы" : "Нажатые рейдовые кулдауны"], H.map(h=>[h.time, num(h.damage), pct(h.share,0), esc(h.abilities.join(", ")),

@@ -170,11 +170,11 @@ def _aggregate(kills: list[dict], by_phase: bool = False) -> dict:
             if not sp.get("coverage_known", True):
                 continue
             r["observed"] += 1
-            if sp.get("covered_ids"):
-                r["covered"] += 1
-            r["cds"].update(sp.get("covered_ids") or [])
-            # сколько РЕЙДОВЫХ кулдаунов топ жмёт на этот пик (кулдауны лекарей на себя — отдельно, в число сейвов не идут)
-            r["n_cds"].append(sum(1 for i in sp.get("covered_ids") or [] if game_data.scope(i) != "self"))
+            ids = sp.get("covered_ids") or []
+            raid_count = sum(game_data.scope(i) != "self" for i in ids)
+            r["covered"] += bool(raid_count)
+            r["cds"].update(ids)
+            r["n_cds"].append(raid_count)
     need = max(2, MIN_SHARE * len(kills)) if len(kills) >= 3 else 1
     return {key: r for key, r in ref.items() if r["kills"] >= need}
 
@@ -288,8 +288,10 @@ def compare_with_top(R: dict, kills: list[dict]) -> dict | None:
         row.pop("_k", None)
         _split_scope(row, r, names, X.get("site") == "forever")
 
-    my_observed = [s for s in X.get("spikes", []) if s.get("coverage_known", True)]
-    my_cover = sum(bool(s.get("covered_by")) for s in my_observed) / len(my_observed) if my_observed else None
+    personal = X.get("site") == "forever"
+    my_observed = [r for r in rows if r.get("coverage_known", True) and r["my"] is not None]
+    scope_key = "my" if personal else "my_raid"
+    my_cover = sum(bool(r[scope_key]) for r in my_observed) / len(my_observed) if my_observed else None
     tot = sum(r["observed"] for r in ref.values())
     top_cover = (sum(r["covered"] for r in ref.values()) / tot) if tot else None
     plan = make_plan(X, ref, late, names, R["info"].get("phases"), ref_ph)
@@ -701,9 +703,12 @@ def brief_lines(vs: dict | None) -> list[str]:
         else:
             out.append(f"Лучшие киллы ({_n(vs['n'], 'килл', 'килла', 'киллов')}) закрывают рейдовыми кулдаунами "
                        f"{vs['top_cover']:.0%} пиков урона, ваш рейд — {vs['my_cover']:.0%}")
-    gaps = [r for r in vs["rows"] if r.get("coverage_known", True) and r["my"] is not None and not r["my"] and (r["top_share"] or 0) >= 0.5]
+    scope_key = "my" if vs.get("site") == "forever" else "my_raid"
+    gaps = [r for r in vs["rows"] if r.get("coverage_known", True) and r["my"] is not None
+            and not r.get(scope_key, r["my"]) and (r["top_share"] or 0) >= 0.5]
     if gaps:
         g = gaps[0]
+        names = g["top_cds"] if scope_key == "my" else g.get("top_raid", g["top_cds"])
         out.append(f"{g['time']} {g['mechanic']}: у вас без кулдауна, у топа — "
-                   f"{', '.join(g['top_cds']) or 'кулдаун'} в {g['top_share']:.0%} киллов")
+                   f"{', '.join(names) or 'кулдаун'} в {g['top_share']:.0%} киллов")
     return out

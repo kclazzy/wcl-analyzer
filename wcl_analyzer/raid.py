@@ -1297,7 +1297,7 @@ def _raid_brief(info, summary, issues, extras, deaths, kill) -> list[str]:
                    f"{mln} млн за 5 с"
                    + (f"; кулдауны: {', '.join(h['cds'])}" if h["cds"] else "" if forever else "; рейдовых кулдаунов не было"))
     spikes = extras.get("spikes") or []
-    unc = [s for s in spikes if s.get("coverage_known", True) and not s["covered_by"]]
+    unc = [s for s in spikes if not (set(s["covered_by"]) - set(s.get("covered_self") or []))]
     if forever and spikes:
         covered = sum(bool(s["covered_by"]) for s in spikes)
         detail = f"с активным личным сейвом — {covered}" if spikes[0]["coverage_known"] else "нет данных об аурах сейвов"
@@ -1308,9 +1308,9 @@ def _raid_brief(info, summary, issues, extras, deaths, kill) -> list[str]:
     cds = extras.get("raid_cds") or []
     if cds and forever:
         out.append(f"Личных сейвов нажато: {len(cds)}")
-    elif cds:
-        off = [c for c in cds if not c["on_peak"]]
-        out.append(f"Рейдовых кулдаунов нажато: {len(cds)}"
+    elif raid_cds := [c for c in cds if _cd_kind(c) == "raid"]:
+        off = [c for c in raid_cds if not c["on_peak"]]
+        out.append(f"Рейдовых кулдаунов нажато: {len(raid_cds)}"
                    + (f", вне пиков урона — {len(off)}: " + ", ".join(f"{c['name']} ({c['player']}, {c['time']})" for c in off[:3])
                       if off else ", все — на пики урона"))
     mk = extras.get("missed_kicks") or []

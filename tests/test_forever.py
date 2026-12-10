@@ -268,6 +268,19 @@ def test_forever_barkskin_and_instant_heal():
     assert save_id(19243) is None and save_id(13908) is None
 
 
+def test_self_healing_does_not_count_as_raid_coverage():
+    from wcl_analyzer.raid_top import compare_with_top
+
+    press = {"id": 200183, "name": "Апофеоз"}
+    peak = {"t": 30, "time": "0:30", "damage": 1000, "ability": "Удар", "ability_id": 7,
+            "covered_ids": [200183], "covered_by": ["Апофеоз"], "covered_self": ["Апофеоз"]}
+    result = {"info": {}, "extras": {"site": "www", "spikes": [peak]}}
+    top = [{"spikes": [peak], "cds": [press], "guild": "Топ", "duration": 60, "code": "TEST", "fight": 1}]
+    compare = compare_with_top(result, top)
+    assert (compare["my_cover"], compare["top_cover"]) == (0, 0), compare
+    assert compare["rows"][0]["my_self"] == ["Апофеоз"]
+
+
 if __name__ == "__main__":
     test_forever_saves()
     test_identical_personal_saves()
@@ -281,4 +294,5 @@ if __name__ == "__main__":
     test_save_before_phase_transition()
     test_verified_cooldown_classification()
     test_forever_barkskin_and_instant_heal()
+    test_self_healing_does_not_count_as_raid_coverage()
     print("OK WoW Forever: личные сейвы, настой на пулле, MRT, Excel и несколько игроков одного класса")

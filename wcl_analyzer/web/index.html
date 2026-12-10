@@ -1305,11 +1305,14 @@ function renderFight(R){
   const order = R.order || [];
   if (!order.includes(FIGHT_STATE.tab)) FIGHT_STATE.tab = order[0];
   host.hidden = false;
-  host.innerHTML = `<div class="ftabs" role="tablist" aria-label="Части разбора">${order.map(k => {
+  const saveButton = !R._live && allBossSaves(R);
+  host.innerHTML = `${saveButton ? '<div class="box"><button type="button" class="btn you" data-all-saves>Скачать сейвы всех боссов (MRT)</button></div>' : ""}
+    <div class="ftabs" role="tablist" aria-label="Части разбора">${order.map(k => {
       const st = R.parts[k] ? "" : (R.errors || {})[k] ? " — не досчитано" : R.pending === k ? " — считается…" : (R.queued || []).includes(k) ? " — в очереди" : "";
       return `<button type="button" role="tab" data-ft="${k}" aria-selected="${k === FIGHT_STATE.tab}">${esc(fightLabel(R, k) + st)}</button>`;
     }).join("")}</div><div id="fightPane"></div>`;
   host.querySelectorAll("[data-ft]").forEach(b => b.onclick = () => { FIGHT_STATE.tab = b.dataset.ft; showFightTab(true); });
+  bindAllBossSaves(host.querySelector("[data-all-saves]"), R);
   showFightTab(false);
   if (same) window.scrollTo(0, y);
   else host.scrollIntoView({behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth"});
@@ -2016,6 +2019,54 @@ function renderRosterPlan(R){
   el.scrollIntoView({behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth"});
 }
 
+function allBossSaves(R){
+  const sections = [], skipped = [];
+  const add = (boss, difficulty, plan, fallback) => {
+    const title = [boss, difficulty && `(${difficulty})`].filter(Boolean).join(" ");
+    const note = mrtNote(plan || [], "") || fallback || "Сейвы не назначены.";
+    sections.push(`=== ${title} ===\n${note}`);
+  };
+  if (R.mode === "saves") {
+    for (const b of R.bosses || []) add(b.boss, b.difficulty, b.plan, b.mrt);
+    for (const s of R.skipped || []) {
+      skipped.push(`${s.boss}${s.difficulty ? ` (${s.difficulty})` : ""}: ${s.reason}`);
+    }
+  } else if (R.mode === "fight" && R.all_bosses) {
+    for (const key of R.order || []) {
+      if ((R.kinds || {})[key] !== "raid" && !/^b\d+$/.test(key)) continue;
+      const part = (R.parts || {})[key];
+      if (part) {
+        const {boss, difficulty} = part.info || {}, extras = part.extras || {};
+        add(boss || (R.titles || {})[key] || key, difficulty, extras.plan);
+      } else if ((R.errors || {})[key]) {
+        skipped.push(`${(R.titles || {})[key] || key}: ${R.errors[key]}`);
+      }
+    }
+  }
+  if (!sections.length) return "";
+  const title = R.info?.title || R.info?.zone || R.info?.boss || "";
+  const header = ["Сейвы для MRT" + (title ? " — " + title : ""), "Копируйте блок нужного босса в отдельную заметку MRT."].join("\n");
+  if (skipped.length) sections.push("Пропущены\n" + skipped.join("\n"));
+  return [header, ...sections].join("\n\n") + "\n";
+}
+
+function bindAllBossSaves(button, R){
+  if (!button) return;
+  button.onclick = async () => {
+    const text = allBossSaves(R);
+    if (!text || button.disabled) return;
+    const code = String(R.info?.code || "").replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 40);
+    button.disabled = true;
+    try {
+      await saveBlob(new Blob([text], {type: "text/plain;charset=utf-8"}), `Сейвы_MRT${code ? "_" + code : ""}.txt`);
+    } catch (e) {
+      showErr("Не удалось сохранить сейвы: " + e.message);
+    } finally {
+      button.disabled = false;
+    }
+  };
+}
+
 function renderSaves(R){
   charts.splice(0).forEach(c => c.destroy());
   const I = R.info, B = R.bosses || [];
@@ -2028,7 +2079,8 @@ function renderSaves(R){
         <div class="dps">${B.length} <small>${plural(B.length,"босс","босса","боссов")} · ${esc(I.difficulty)}</small></div>
         ${(R.skipped||[]).length ? `<div class="gapline">Пропущено: ${R.skipped.map(x=>esc(x.boss)).join(", ")}</div>` : ""}
       </div>
-      <div class="side"><a class="btn you" href="${R.excel}" download>Скачать Excel</a>
+      <div class="side">${B.length ? '<button type="button" class="btn you" data-all-saves>Скачать сейвы всех боссов (MRT)</button>' : ""}
+        <a class="btn you" href="${R.excel}" download>Скачать Excel</a>
         <a href="${esc(I.url)}" target="_blank" rel="noopener" style="color:#B8C2D9;font-size:14px">Открыть отчёт на WCL</a></div>
     </div>
     <div class="tabs" role="tablist">${B.map((b,i)=>`<button role="tab" aria-selected="${i==0}" id="t-sv${i}" aria-controls="p-sv${i}">${esc(b.boss)}${new Set(B.map(x=>x.difficulty)).size>1?` <span class="tag none">${esc(b.difficulty==="эпохальный"?"эпох.":b.difficulty==="героический"?"гер.":b.difficulty)}</span>`:""}${b.kill?"":' <span class="tag MEDIUM">вайп</span>'}</button>`).join("")}</div>
@@ -2046,6 +2098,7 @@ function renderSaves(R){
     ${(R.skipped||[]).length ? box("Не получилось", "", `<ul class="lines">${R.skipped.map(x=>`<li>${esc(x.boss)} (${esc(x.difficulty)}): ${esc(x.reason)}</li>`).join("")}</ul>`) : ""}
     ${(R.discord||[]).length ? box("Итоги вечера для Discord", "По каждому боссу — исход и главное; ссылка на лог в конце.", discordBox(R.discord, "Итоги вечера — вставить в канал гильдии.")) : ""}`;
   el.hidden = false;
+  bindAllBossSaves(el.querySelector("[data-all-saves]"), R);
   el.querySelectorAll(".tabs button").forEach(b => b.onclick = () => {
     el.querySelectorAll(".tabs button").forEach(x => x.setAttribute("aria-selected", x===b));
     el.querySelectorAll(".panel").forEach(p => p.classList.toggle("on", p.id === "p-"+b.id.slice(2)));

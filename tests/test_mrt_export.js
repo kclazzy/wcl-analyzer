@@ -1,0 +1,73 @@
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+const html = fs.readFileSync(path.join(__dirname, "../wcl_analyzer/web/index.html"), "utf8");
+const exported = [];
+const host = {
+  innerHTML: "",
+  button: {},
+  querySelector(selector) {
+    return selector === "[data-all-saves]" && this.innerHTML.includes("data-all-saves") ? this.button : null;
+  },
+  querySelectorAll: () => [],
+  scrollIntoView() {},
+};
+const context = {
+  Blob, saveBlob: async (blob, name) => exported.push({text: await blob.text(), name}),
+  staleClear() {}, $: () => host, FIGHT_STATE: {}, window: {scrollY: 0, scrollTo() {}},
+  esc: String, showFightTab() {}, matchMedia: () => ({matches: true}),
+  fightLabel: (_, key) => key, charts: [], resEl: () => host, plural: (_, one) => one,
+  planTable: () => "", discordBox: () => "", box: () => "", num: String,
+};
+vm.createContext(context);
+
+const code = (start, end) => html.slice(html.indexOf(start), html.indexOf(end, html.indexOf(start)));
+vm.runInContext(code("function mrtNote(", "function mrtBlock(")
+  + code("function allBossSaves(", "function renderRaidRot(")
+  + code("function renderFight(", "function showFightTab("), context);
+
+const plan = [
+  {t: 20, mrt: "{time:0:20}{spell:100} - Игрок {spell:642}"},
+  {t: 50, mrt_heal: "{time:0:50,p2}{spell:101} - Лекарь {spell:64843}"},
+  {t: 80, after_end: true, mrt: "НЕ ВКЛЮЧАТЬ"},
+];
+const info = {code: "ABC123", title: "Вечер рейда"};
+const skipped = [{boss: "Валарьяр", difficulty: "героический", reason: "Лог недоступен"}];
+const boss = (name, difficulty, rows) => ({info: {boss: name, difficulty}, extras: {plan: rows}});
+const fight = {
+  mode: "fight", all_bosses: true, info, order: ["b1", "b2", "b3", "rot"],
+  kinds: {b1: "raid", b2: "raid", b3: "raid", rot: "rot"},
+  parts: {b2: boss("Гидра", "обычный", []), b1: boss("Гидра", "героический", plan), rot: boss("Ротация", "", plan)},
+  errors: {b3: "Не хватило лимита WCL"}, titles: {b3: "Дракон"},
+};
+
+(async () => {
+  const text = context.allBossSaves(fight);
+  assert.match(text, /Гидра \(героический\)[\s\S]*\{time:0:20\}[\s\S]*\{time:0:50,p2\}[\s\S]*Гидра \(обычный\)[\s\S]*Сейвы не назначены/);
+  assert.match(text, /Пропущены[\s\S]*Дракон.*Не хватило лимита WCL/);
+  assert.doesNotMatch(text, /Ротация|НЕ ВКЛЮЧАТЬ/);
+  const old = {mode: "saves", info, bosses: [{boss: "Гидра", difficulty: "героический", mrt: "Старая заметка"}], skipped};
+  assert.match(context.allBossSaves(old), /Старая заметка[\s\S]*Валарьяр/);
+  assert.equal(context.allBossSaves({...fight, all_bosses: false}), "");
+
+  context.renderFight({...fight, _live: "job"});
+  assert.equal(host.querySelector("[data-all-saves]"), null);
+  context.renderFight({...fight, _hid: "history"});
+  assert.match(host.innerHTML, /Скачать сейвы всех боссов/);
+  await host.button.onclick();
+  assert.equal(exported.length, 1);
+  assert.equal(exported[0].name, "Сейвы_MRT_ABC123.txt");
+  assert.equal(exported[0].text, text);
+
+  context.renderSaves(old);
+  assert.match(host.innerHTML, /Скачать сейвы всех боссов/);
+  await host.button.onclick();
+  assert.equal(exported.length, 2);
+  assert.equal(exported[1].text, context.allBossSaves(old));
+
+  context.renderFight({...fight, all_bosses: false, _hid: "single"});
+  assert.equal(host.querySelector("[data-all-saves]"), null);
+  console.log("OK MRT: одна кнопка, один TXT, боссы в порядке отчёта, таймеры, пропуски и старые заметки");
+})().catch(error => { console.error(error); process.exitCode = 1; });

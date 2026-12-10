@@ -26,6 +26,7 @@ jobs:
       - run: pip install -r requirements.txt
       - run: python tests/test_pipeline.py
       - run: python tests/test_forever.py
+      - run: node tests/test_mrt_export.js
       - run: python tests/test_web.py
       - run: python tests/test_update.py
       - run: python tests/test_local_security.py

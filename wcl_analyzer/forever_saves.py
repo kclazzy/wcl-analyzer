@@ -11,7 +11,6 @@ SAVES = {
     1020: ("Paladin", "Divine Shield", "Божественный щит", 300, True),
     19263: ("Hunter", "Deterrence", "Сдерживание", 300, False),
     5277: ("Rogue", "Evasion", "Ускользание", 300, True),
-    19243: ("Priest", "Desperate Prayer", "Молитва отчаяния", 600, False),
     11958: ("Mage", "Ice Block", "Ледяная глыба", 300, False),
     13033: ("Mage", "Ice Barrier", "Ледяная преграда", 30, False),
     22812: ("Druid", "Barkskin", "Дубовая кожа", 60, True),
@@ -19,7 +18,7 @@ SAVES = {
 
 # Спеки, в дереве которых есть талант. Для расовых способностей нужен фактический каст.
 TALENT_SPECS = {12975: "protection", 19263: "survival", 11958: "frost", 13033: "frost"}
-PHYSICAL_SAVES = frozenset({19263, 5277})
+PHYSICAL_SAVES = frozenset({19263, 5277, 22812})
 
 
 def can_assign(spell_id: int, player_id: int, event: dict) -> bool:
@@ -32,7 +31,6 @@ def can_assign(spell_id: int, player_id: int, event: dict) -> bool:
 # Ранги и альтернативные ID обозначают одну способность.
 CAST_ALIASES = {
     642: 1020,
-    13908: 19243, 19236: 19243, 19238: 19243, 19240: 19243, 19241: 19243, 19242: 19243,
     45438: 11958,
     11426: 13033, 13031: 13033, 13032: 13033,
 }

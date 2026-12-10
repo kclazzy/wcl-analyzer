@@ -238,6 +238,36 @@ def test_save_before_phase_transition():
     assert plan[0]["t"] < 30 and "{time:0:25}" in plan[0]["mrt"], plan
 
 
+def test_verified_cooldown_classification():
+    from wcl_analyzer import game_data
+    from wcl_analyzer.raid import analyze_raid, fetch_raid_raw
+
+    assert game_data.scope(370960) == "self"
+    assert 421453 not in game_data.cd_ids()
+    raw = fetch_raid_raw(FakeRaidClient(), DEMO_URL, log=lambda *_: None)
+    raw["site"] = "classic"  # в этой версии редкий каст раньше считался сейвом по эвристике
+    healer = PID["Элария"]
+    warrior = PID["Торвин"]
+    raw["details"]["healers"][0]["specs"] = []
+    raw["report"]["masterData"]["abilities"] += [
+        {"gameID": 987654, "name": "Mass Resurrection"},
+        {"gameID": 987655, "name": "Apotheosis"},
+    ]
+    t = raw["fight"]["startTime"] + 30_000
+    raw["casts"] = [{"type": "cast", "sourceID": pid, "abilityGameID": sid, "timestamp": t}
+                    for pid, sid in ((healer, 987654), (healer, 987655), (warrior, 64843))]
+    result = analyze_raid(raw)["extras"]["raid_cds"]
+    assert [(c["id"], c["pid"], c.get("scope")) for c in result] == [(200183, healer, "self")], result
+
+
+def test_forever_barkskin_and_instant_heal():
+    from wcl_analyzer.forever_saves import can_assign, save_id
+
+    assert not can_assign(22812, 1, {"school": 4})
+    assert can_assign(22812, 1, {"school": 1})
+    assert save_id(19243) is None and save_id(13908) is None
+
+
 if __name__ == "__main__":
     test_forever_saves()
     test_identical_personal_saves()
@@ -249,4 +279,6 @@ if __name__ == "__main__":
     test_personal_timing_and_buffs()
     test_regular_flask_ids()
     test_save_before_phase_transition()
+    test_verified_cooldown_classification()
+    test_forever_barkskin_and_instant_heal()
     print("OK WoW Forever: личные сейвы, настой на пулле, MRT, Excel и несколько игроков одного класса")

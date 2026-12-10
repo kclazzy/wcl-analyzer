@@ -205,27 +205,29 @@ def _key(s) -> str:
     return "".join(ch for ch in str(s or "") if ch.isalnum()).lower()
 
 
-def name_known(name: str, cls: str = "", spec: str = "") -> bool:
-    """Способность — рейдовый кулдаун из таблицы по НАЗВАНИЮ (когда id в логе другой): только полное
-    совпадение названия (не часть слова: «Сумрак» ≠ «Мрак») и только у того класса и спека, чей это кулдаун —
-    «Перерождение» шамана-энха или «Возрождение» друида (боевое воскрешение) рейдовыми сейвами не считаются."""
-    n = (name or "").strip().lower()
-    if not n:
-        return False
+def _cast_index():
+    by_id, by_name = {}, {}
+    for entry in raid_cds():
+        by_id.setdefault(int(entry["id"]), []).append(entry)
+        for name in {n.strip().casefold() for n in (entry.get("en"), entry.get("name"), *(entry.get("aliases") or [])) if n}:
+            by_name.setdefault(name, []).append(entry)
+    return by_id, by_name
 
-    def build():
-        idx: dict = {}
-        for c in raid_cds():
-            for x in {x.lower() for x in [c.get("en", ""), c.get("name", ""), *(c.get("aliases") or [])] if x}:
-                idx.setdefault(x, []).append(c)
-        return idx
-    for c in _memo("names", build).get(n, []):
-        if cls and c.get("class") and _key(c["class"]) != _key(cls):
-            continue
-        if spec and c.get("spec") and _key(c["spec"]) != _key(spec):
-            continue
-        return True
-    return False
+
+def cast_cooldown(spell_id: int, name: str, cls: str, spec: str) -> dict | None:
+    """Сверяет ID или точное имя с классом и известным спеком игрока."""
+    by_id, by_name = _memo("cast_index", _cast_index)
+    choices = (by_id.get(spell_id) or by_name.get(name.strip().casefold(), []))
+    matching = [c for c in choices if (not c.get("class") or not cls or _key(c["class"]) == _key(cls))
+                and (not c.get("spec") or not spec or _key(c["spec"]) == _key(spec))]
+    if len({int(c["id"]) for c in matching}) == 1:
+        return matching[0]
+    return None
+
+
+def name_known(name: str, cls: str = "", spec: str = "") -> bool:
+    """Проверяет полное совпадение названия с кулдауном класса и спека."""
+    return cast_cooldown(0, name or "", cls, spec) is not None
 
 
 _BUNDLED_SECTIONS: dict = {}

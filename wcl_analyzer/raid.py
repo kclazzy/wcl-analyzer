@@ -17,7 +17,7 @@ from .compare import _fmt_t, _n
 from .config import DIFFICULTY_NAMES, SITE_URL
 
 from .logs import boss_actor_ids, merge_intervals, parse_report_url
-from .metrics import HEALTHSTONE_RE, LUST_IDS, LUST_RE, POTION_RE, RACIAL_RE
+from .metrics import HEALTHSTONE_RE, LUST_IDS, LUST_RE, POTION_RE
 
 FLASK_RE = re.compile(r"flask|phial|фиал|настой|флакон|alchemical chaos", re.I)
 FOOD_RE = re.compile(r"well fed|сытост|сытн|hearty|пищ|food|feast|пир", re.I)
@@ -29,12 +29,8 @@ HEAL_CD_LEAD = (8.0, 3.0)    # кулдаун лекаря засчитан, е�
 ADDS_LOW = 0.4               # доля кастов по аддам ниже 40% от медианы DPS
 
 # Рейдовые кулдауны (лечение и снижение урона по рейду), актуальные для Midnight/The War Within.
-# Список можно дополнить: всё, что лекарь жмёт редко (раз в 1,5+ минуты), тоже определяется по логу.
 # Рейдовые кулдауны — из единой таблицы игровых данных (wcl_analyzer/data/game_data.json)
 from . import game_data as _gd  # noqa: E402
-
-RAID_CD_IDS = _gd.LazyIds(_gd.cd_ids)
-RAID_CD_RE = _gd.LazyRe(_gd.cd_name_re)
 
 # Не рейдовые кулдауны, которые лекари жмут редко и которые иначе попали бы в «нажатые рейдовые кулдауны»:
 # защита на себя, перемещение и контроль, сейвы на одну цель. Названия — английские и русские (логи бывают
@@ -351,7 +347,7 @@ def _cd_kind(c: dict) -> str:
     from .game_data import scope
     if c.get("scope") == "personal":
         return "personal"
-    return "raid" if c.get("source") == "список" and scope(c["id"]) == "raid" else "heal"
+    return "raid" if c.get("source") == "список" and (c.get("scope") or scope(c["id"])) == "raid" else "heal"
 
 
 def heaviest_mrt(heaviest: list[dict], phases: list[dict]) -> list[dict]:
@@ -997,37 +993,22 @@ def _forever_casts(players, casts_by, nm):
     return out
 
 
-def _raid_casts(raw, players, casts_by, nm, dur, site):
-    # Рейдовые кулдауны: известные (по ID и названию) у любого класса + эвристика для лекарей
-    raid_cds = []
-    used_by_others = {ab for pid, cs in casts_by.items() if players.get(pid, {}).get("role") != "healer"
-                      for _, ab in cs}
+def _raid_casts(raw, players, casts_by, nm):
+    """Только кулдауны из каталога, с исходным охватом и каноническим ID."""
+    result = []
     is_trinket = _trinket_check(raw)
     for pid, p in players.items():
-        per_ab = defaultdict(list)
         for t, ab in casts_by[pid]:
-            per_ab[ab].append(t)
-        for ab, ts in per_ab.items():
             name = nm(ab)
-            # не рейдовые сейвы и не боевые кулдауны лекаря: тринкеты, защита на себя, перемещение,
-            # сейвы на одну цель (Кокон, Подавление боли…) — в «нажатые кулдауны» и в MRT не попадают
-            if ab not in RAID_CD_IDS and (ab in NOT_RAID_CD_IDS or NOT_RAID_CD_RE.search(name) or is_trinket(pid, ab)
-                                          or ab in _gd.dps_cd_ids()):   # бурсты и Придание сил — не сейвы
+            cd = _gd.cast_cooldown(ab, name, p.get("cls", ""), p.get("spec", ""))
+            if cd is None:
                 continue
-            known = ab in RAID_CD_IDS or _gd.name_known(name, p.get("cls", ""), p.get("spec", ""))
-            if not known:
-                # угадываем сейв по логу только у спеков, которых нет в таблице (другие версии игры, новый спек):
-                # иначе сюда попадали тринкеты, бафы, боевое воскрешение, «Стазис (выпуск)», откидывания
-                if p["role"] != "healer" or (site == "www" and _gd.spec_covered(p.get("cls", ""), p.get("spec", ""))) or POTION_RE.search(name) or HEALTHSTONE_RE.search(name) \
-                        or LUST_RE.search(name) or ab in LUST_IDS or RACIAL_RE.match(name.strip()) \
-                        or ab in used_by_others:
-                    continue
-                gaps = [b - a for a, b in zip(ts, ts[1:])]
-                if not (len(ts) <= max(1, int(dur // 90) + 1) and (not gaps or min(gaps) >= 60)):
-                    continue
-            raid_cds += [{"t": t, "name": name, "player": p["name"], "role": p["role_ru"], "id": ab, "pid": pid,
-                          "source": "список" if known else "по логу"} for t in ts]
-    return raid_cds
+            sid = int(cd["id"])
+            if sid != ab and (ab in NOT_RAID_CD_IDS or NOT_RAID_CD_RE.search(name) or is_trinket(pid, ab)):
+                continue
+            result.append({"t": t, "name": name, "player": p["name"], "role": p["role_ru"], "id": sid,
+                           "pid": pid, "source": "список", "scope": cd.get("scope") or "raid"})
+    return result
 
 
 def _raid_extras(raw, players, rows, deaths, casts_by, cast_tgt, last_hits, taken, tanks, dur, kill,
@@ -1131,7 +1112,7 @@ def _raid_extras(raw, players, rows, deaths, casts_by, cast_tgt, last_hits, take
     for sp in spikes:
         sp["deaths"] = sum(1 for d in deaths if not d.get("wipe_tail") and sp["t"] <= d["t"] <= sp["t"] + 5 + 6)
     raid_cds = merge_cd_ticks(_forever_casts(players, casts_by, nm) if forever
-                             else _raid_casts(raw, players, casts_by, nm, dur, site))
+                             else _raid_casts(raw, players, casts_by, nm))
     lo, hi = HEAL_CD_LEAD
     if forever:
         from .forever_damage import active_saves, buff_spans, damage_spikes, spike_coverage
@@ -1163,7 +1144,7 @@ def _raid_extras(raw, players, rows, deaths, casts_by, cast_tgt, last_hits, take
             cov = _uniq_cds([c for c in near[id(sp)] if press_owner.get(id(c)) is sp])
             sp["covered_by"] = [f"{c['name']} ({c['player']})" for c in cov]
             sp["covered_ids"] = sorted({c["id"] for c in cov})
-            sp["covered_self"] = [f"{c['name']} ({c['player']})" for c in cov if c.get("scope") == "personal" or _gd.scope(c["id"]) == "self"]
+            sp["covered_self"] = [f"{c['name']} ({c['player']})" for c in cov if (c.get("scope") or _gd.scope(c["id"])) in ("personal", "self")]
             sp["k"] = 1 + sum(1 for o in spikes if o is not sp and o["t"] < sp["t"] and o.get("ability_id") == sp.get("ability_id"))
             sp["time"] = _fmt_t(sp["t"])
             sp["damage"] = round(sp["damage"])

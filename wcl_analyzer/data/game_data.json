@@ -1,5 +1,5 @@
 {
- "version": 7,
+ "version": 8,
  "_about": "Игровые данные, которые меняются с патчами. Программа берёт этот файл из репозитория (main), если доступен, иначе — копию из сборки. Правка здесь не требует пересборки APK и .exe.",
  "raid_cds": [
   {
@@ -85,18 +85,7 @@
    "cd": 90,
    "core": false,
    "power": 2,
-   "scope": "raid"
-  },
-  {
-   "class": "Priest",
-   "spec": "Discipline",
-   "id": 421453,
-   "name": "Окончательное покаяние",
-   "en": "Ultimate Penitence",
-   "cd": 240,
-   "core": false,
-   "power": 2,
-   "scope": "raid"
+   "scope": "self"
   },
   {
    "class": "Priest",
@@ -124,7 +113,7 @@
    "class": "Shaman",
    "spec": "Restoration",
    "id": 108280,
-   "name": "Тотем целительного потока",
+   "name": "Тотем целительного прилива",
    "en": "Healing Tide Totem",
    "cd": 180,
    "core": true,
@@ -332,12 +321,12 @@
    "class": "Evoker",
    "spec": "Preservation",
    "id": 370960,
-   "name": "Изумрудное единение",
+   "name": "Изумрудные грёзы",
    "en": "Emerald Communion",
    "cd": 180,
    "core": false,
    "power": 2,
-   "scope": "raid"
+   "scope": "self"
   },
   {
    "class": "Evoker",

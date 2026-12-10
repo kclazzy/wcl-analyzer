@@ -1794,10 +1794,12 @@ function spellLink(label, url){
 function planRows(plan){
   return table(["Нажать в","Пик","Кулдауны и кто"], plan.map(r=>{
     const picks = r.picks || (r.cd ? [{cd:r.cd, player:r.player, like_top:r.like_top}] : []);
+    const flask = r.resist_flask_hint;
     const phc = r.phase && r.phase_time != null && (r.phase > 1 || r.intermission)
       ? `<div style="font-size:13.5px;color:var(--muted);white-space:nowrap">${esc(r.phase_name||"Фаза "+r.phase)} +${esc(r.phase_time)}</div>`
         + (r.intermission ? '<span class="tag MEDIUM">переход</span>' : "") : "";
     return [r.time + phc + (r.after_end ? '<div><span class="tag MEDIUM">по топу</span></div>' : ""), spellLink(r.mechanic, r.mechanic_url) + (r.heavy ? ` <span class="tag LOW">опасный: ${r.need} ${plural(r.need,"сейв","сейва","сейвов")}</span>` : "")
+        + (flask ? `<div class="hint">Школа урона: ${esc(flask.school)}. ${spellLink(flask.text, flask.url)}.</div>` : "")
         + (r.top_n || r.deaths || r.beyond_top || r.after_end ? `<div style="font-size:13.5px;color:var(--muted)">${[r.after_end ? "ваш бой сюда не дошёл — время у лучших киллов, в заметку MRT не входит" : "", r.top_n ? `топ жмёт: ${r.top_n}` : "", r.deaths ? `смертей в этот пик: ${r.deaths}` : "",
             r.beyond_top ? (r.by_template ? "у лучших киллов этого повторения нет — бой у них короче; сейвы по образцу этой способности у топа" : "у лучших киллов этого пика нет — бой у них короче; сейвы по тяжести пика") : ""].filter(Boolean).join(", ")}</div>` : ""),
       (picks.length ? picks.map(p=>`<div><b>${spellLink(p.cd, p.url)}</b> — ${esc(p.player)}${p.like_top?' <span class="tag HIGH">как у топа</span>':""}${p.extra?' <span class="tag none" title="Кулдаун свободен и иначе простоял бы весь бой">доп.</span>':""}`

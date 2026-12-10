@@ -43,6 +43,25 @@ BUFF_IDS = frozenset(BUFF_DURATIONS.keys() | {i for i, sid in CAST_ALIASES.items
 
 RESIST_FLASK = 17629  # аура Flask of Chromatic Resistance
 RESIST_FLASK_ITEM = 13513
+_DAMAGE_SCHOOLS = {1: "Физический", 2: "Свет", 4: "Огонь", 8: "Природа",
+                   16: "Лёд", 32: "Тьма", 64: "Тайная магия"}
+_SCHOOL_MASK = sum(_DAMAGE_SCHOOLS)
+
+
+def resist_flask_hint(school: int | None) -> dict:
+    """Подсказка по школе из лога. Возможность сопротивления зависит от самой механики."""
+    from .wowhead import forever_item_url
+
+    if not school or school & ~_SCHOOL_MASK:
+        return {"school": "Школа неизвестна", "text": "Применимость настоя по логу неизвестна", "url": None}
+    label = " / ".join(name for bit, name in _DAMAGE_SCHOOLS.items() if school & bit)
+    if school == 1:
+        return {"school": label, "text": "Настой сопротивления не защищает от физического урона", "url": None}
+    conditional = school == 2 or school.bit_count() > 1
+    text = ("Эффект настоя сопротивления зависит от механики" if conditional else "Настой сопротивления может помочь")
+    return {"school": label, "text": text, "url": forever_item_url(RESIST_FLASK_ITEM)}
+
+
 _FLASK_NAMES = {"chromatic resistance", "flask of chromatic resistance",
                 "всецветное сопротивление", "настой всецветного сопротивления"}
 

@@ -343,7 +343,7 @@ def make_plan(X: dict, ref: dict, late: list[dict], names: dict, phases: list[di
     которых у топа нет, план берёт образец с этой же способности у топа — какие кулдауны и сколько."""
     phases = phases or []
     personal = X.get("site") == "forever"
-    from .forever_saves import SAVES, can_assign
+    from .forever_saves import SAVES, can_assign, resist_flask_hint
     from .wowhead import page_url
 
     def ph_n(t: float) -> int | None:
@@ -555,6 +555,7 @@ def make_plan(X: dict, ref: dict, late: list[dict], names: dict, phases: list[di
                          for k, at in picks]}
         mech_id = (ev.get("key") or (None,))[0]
         if personal:
+            row["resist_flask_hint"] = resist_flask_hint(ev.get("school"))
             if ev.get("targeted") and not ev.get("targets"):
                 row["unknown_targets"] = True
             if mech_id and mech_id > 1:

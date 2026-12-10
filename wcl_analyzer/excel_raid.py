@@ -584,6 +584,14 @@ def _timeline(wb, R, demo):
 
 
 # ------------------------------------------------------------- Против топа
+def _plan_mechanic(row: dict) -> str:
+    text = row["mechanic"]
+    flask = row.get("resist_flask_hint")
+    if flask:
+        text += f"\nШкола урона: {flask['school']}. {flask['text']}."
+    return text
+
+
 def _plan_text(r: dict) -> str:
     """«Божественный гимн — Элария (откат 3:00, снова готов в 4:05); …»"""
     if r.get("unknown_targets"):
@@ -630,7 +638,7 @@ def _vs_top(wb, R, demo):
         f, l = s.table(["Нажать в", "Пик", "Кулдауны и кто", "", "У топа здесь"],
                        [[r["time"] + (f" ({r['phase_name']} +{r['phase_time']})" if (r.get("phase") or 0) > 1
                                       and r.get("phase_time") else ""),
-                         r["mechanic"], _plan_text(r), "", r["top"] or "—"] for r in plan],
+                         _plan_mechanic(r), _plan_text(r), "", r["top"] or "—"] for r in plan],
                        links={1: lambda i: plan[i].get("mechanic_url")})
         s.ws.column_dimensions["C"].width = 70
         s.ws.conditional_formatting.add(f"C{f}:C{l}", CellIsRule(operator="equal", formula=['"нет свободного кулдауна"'], fill=RED))
@@ -730,7 +738,7 @@ def write_saves_workbook(R: dict, path: str | Path, wb=None) -> Path:
                 ("Фазы: " + " · ".join(f"{p['name']} с {_fmt_t(p['t'])}" for p in b["phases"]) if len(b["phases"]) > 1 else ""))
         t.table(["Нажать в", "Пик", "Кулдауны и кто", "У топа здесь"],
                 [[r["time"] + (f" ({r['phase_name']} +{r['phase_time']})" if (r.get("phase") or 0) > 1 and r.get("phase_time") else ""),
-                  r["mechanic"], _plan_text(r), r.get("top") or "—"] for r in b["plan"]],
+                  _plan_mechanic(r), _plan_text(r), r.get("top") or "—"] for r in b["plan"]],
                 links={1: lambda i: b["plan"][i].get("mechanic_url")})
         for title, note in (("Заметка для MRT — сейвы рейда и кулдауны лекарей", b.get("mrt")),):
             if note:
@@ -761,7 +769,7 @@ def write_roster_plan_workbook(R: dict, path: str | Path, wb=None) -> Path:
                                          if len(I.get("phases") or []) > 1 else ""))
     s.table(["Нажать в", "Пик", "Кулдауны и кто", "У топа здесь"],
             [[r["time"] + (f" ({r['phase_name']} +{r['phase_time']})" if (r.get("phase") or 0) > 1 and r.get("phase_time") else ""),
-              r["mechanic"], _plan_text(r), r.get("top") or "—"] for r in R["plan"]],
+              _plan_mechanic(r), _plan_text(r), r.get("top") or "—"] for r in R["plan"]],
             links={1: lambda i: R["plan"][i].get("mechanic_url")})
     if R.get("mrt"):
         s.section("Заметка для MRT", "В игре: /mrt → Заметки → вставить → Отправить.")

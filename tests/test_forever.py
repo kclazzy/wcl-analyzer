@@ -66,6 +66,7 @@ def test_forever_saves():
         assert any(url.startswith("https://www.wowhead.com/forever/ru/spell=") for url in targets)
         assert "Настой сопротивления на пулле" in values and "Брам, Игрок" in values
         assert any("{spell:11958}" in cell for cell in values)
+        assert any("Школа урона:" in cell for cell in values)
 
     saves = run_raid_saves(client, DEMO_URL, log=lambda *_: None, talent_data=[])
     assert saves["bosses"][0]["fight_id"] == fid
@@ -281,6 +282,28 @@ def test_self_healing_does_not_count_as_raid_coverage():
     assert compare["rows"][0]["my_self"] == ["Апофеоз"]
 
 
+def test_flask_hint_by_damage_school():
+    schools = {1: "Физический", 2: "Свет", 4: "Огонь", 5: "Физический / Огонь",
+               20: "Огонь / Лёд", 8: "Природа", 16: "Лёд", 32: "Тьма", 64: "Тайная магия",
+               0: "Школа неизвестна", 128: "Школа неизвестна", None: "Школа неизвестна"}
+    peaks = [{"t": 30 * i, "ability": str(school), "school": school, "damage": 500}
+             for i, school in enumerate(schools, start=1)]
+    plan = make_plan({"site": "forever", "roster_cds": [], "spikes": peaks}, {}, [], {})
+    hints = [row["resist_flask_hint"] for row in plan]
+    assert [h["school"] for h in hints] == list(schools.values())
+    for school, hint in zip(schools, hints):
+        if school in (4, 8, 16, 32, 64):
+            assert "может помочь" in hint["text"] and hint["url"].endswith("item=13513"), hint
+        elif school in (2, 5, 20):
+            assert "зависит от механики" in hint["text"] and hint["url"].endswith("item=13513"), hint
+        elif school == 1:
+            assert "не защищает" in hint["text"] and not hint["url"], hint
+        else:
+            assert "по логу неизвестна" in hint["text"] and not hint["url"], hint
+    retail = make_plan({"site": "www", "spikes": peaks}, {}, [], {})
+    assert all("resist_flask_hint" not in row for row in retail)
+
+
 if __name__ == "__main__":
     test_forever_saves()
     test_identical_personal_saves()
@@ -295,4 +318,5 @@ if __name__ == "__main__":
     test_verified_cooldown_classification()
     test_forever_barkskin_and_instant_heal()
     test_self_healing_does_not_count_as_raid_coverage()
+    test_flask_hint_by_damage_school()
     print("OK WoW Forever: личные сейвы, настой на пулле, MRT, Excel и несколько игроков одного класса")

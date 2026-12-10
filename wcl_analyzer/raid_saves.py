@@ -57,13 +57,16 @@ def run_raid_saves(client, url: str, log=print, progress=lambda x: None, talent_
 
     code, _, _ = parse_report_url(url)
     report = client.report(code)
-    chosen = pick_fights(report)
+    site = getattr(client, "site", "www")
+    chosen = pick_fights(report, difficulties=None if site == "forever" else SAVES_DIFFICULTIES)
     if not chosen:
+        if site == "forever":
+            raise LookupError("В отчёте нет боёв с боссами")
         raise LookupError("В отчёте нет боёв с боссами на героической или эпохальной сложности — "
                           "план сейвов составляется только для них")
     other = sum(1 for f in report.get("fights") or [] if int(f.get("encounterID") or 0)
                 and int(f.get("difficulty") or 0) not in SAVES_DIFFICULTIES)
-    if other:
+    if other and site != "forever":
         log(f"Бои на обычной сложности и в поиске рейда пропущены: {other}.")
     log(f"Боссов в отчёте: {len(chosen)}. На каждого — план сейвов по лучшему бою и лучшим киллам топа.")
     bosses, skipped = [], []
@@ -95,7 +98,7 @@ def run_raid_saves(client, url: str, log=print, progress=lambda x: None, talent_
         raise LookupError("Не удалось составить план ни для одного босса: " + "; ".join(s["reason"] for s in skipped))
     from .discord import evening_messages
     out = {"mode": "saves",
-            "info": {"code": code, "title": report.get("title", ""), "zone": (report.get("zone") or {}).get("name", ""),
+            "info": {"code": code, "site": site, "title": report.get("title", ""), "zone": (report.get("zone") or {}).get("name", ""),
                      "url": f"{report.get('_site_url') or SITE_URL}/reports/{code}", "bosses": len(bosses),
                      "boss": (report.get("zone") or {}).get("name") or report.get("title", ""),
                      "difficulty": ", ".join(dict.fromkeys(b["difficulty"] for b in bosses)),

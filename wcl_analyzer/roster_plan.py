@@ -127,7 +127,8 @@ def parse_roster(text: str) -> tuple[list[dict], dict]:
 CHOICE = [(322118, 325197)]   # узлы выбора без пометки в таблице: Юй-лун или Цзи-Жэнь
 
 
-def roster_cooldowns(players: list[dict], duration: float, top_use: dict | None = None, n_kills: int = 0) -> list[dict]:
+def roster_cooldowns(players: list[dict], duration: float, top_use: dict | None = None, n_kills: int = 0,
+                     site: str = "www") -> list[dict]:
     """Рейдовые кулдауны состава по классу и спеку (как roster_cds у разбора лога). Талантов в экспорте нет:
     основные кулдауны спека — всегда, а кулдауны-таланты (Апофеоз, Перерождение, Древо Жизни…) — если их
     жмут хотя бы в половине загруженных киллов топа. Из двух вариантов одного узла — тот, что у топа чаще."""
@@ -138,7 +139,7 @@ def roster_cooldowns(players: list[dict], duration: float, top_use: dict | None 
     out = []
     for i, p in enumerate(players):
         got = {}
-        for sid, name, cd, core, _en in candidates(p["cls"], p["spec"]):
+        for sid, name, cd, core, _en in candidates(p["cls"], p["spec"], site):
             if core:
                 got[sid] = (name, cd, "обычно есть у спека")
             elif n_kills and top_use.get(sid, 0) >= max(1, n_kills / 2):
@@ -225,7 +226,8 @@ def run_roster_plan(client, encounter_id: int, difficulty: int, minutes: float, 
     target = max(60.0, float(minutes) * 60.0)
     heal = sum(1 for p in players if p["role"] == "Лекарь")
     log(f"Состав: {len(players)} игроков, лекарей: {heal}.")
-    if not roster_cooldowns(players, target):
+    site = getattr(client, "site", "www")
+    if site != "forever" and not roster_cooldowns(players, target):
         raise LookupError("В составе нет ни одного рейдового кулдауна — проверьте классы и спеки в экспорте")
     log(f"Ищу в рейтинге Warcraft Logs киллы длительностью около {_fmt_t(target)}…")
     cands = pick_kills(client, encounter_id, difficulty, target, size=size)
@@ -288,8 +290,8 @@ def run_roster_plan(client, encounter_id: int, difficulty: int, minutes: float, 
     R, bk = base
     from collections import Counter
     top_use = Counter(sid for k in kills for sid in {int(c["id"]) for c in k["cds"]})
-    cds = roster_cooldowns(players, target, top_use, len(kills))
-    log(f"Рейдовых кулдаунов в составе: {len(cds)} (таланты — по тому, что жмут лучшие гильдии).")
+    cds = roster_cooldowns(players, target, top_use, len(kills), site)
+    log(f"Защитных кулдаунов в составе: {len(cds)} (таланты — по тому, что жмут лучшие гильдии).")
     phases = R["info"].get("phases") or []
     names = {}
     for k in kills:
@@ -299,7 +301,7 @@ def run_roster_plan(client, encounter_id: int, difficulty: int, minutes: float, 
         names[c["id"]] = c["name"]
     events = plan_events(R)
     base = getattr(client, "site_url", None) or SITE_URL   # сайт той версии игры (Classic, SoD…)
-    X = {"roster_cds": cds, "spikes": events}
+    X = {"roster_cds": cds, "spikes": events, "site": site}
     plan = make_plan(X, _aggregate(kills), [], names, phases, _aggregate(kills, by_phase=True))
     boss = R["info"]["boss"]
     note = mrt_note(plan, boss)
@@ -307,7 +309,7 @@ def run_roster_plan(client, encounter_id: int, difficulty: int, minutes: float, 
     log(f"Образец — килл {bk['guild']} ({_fmt_t(bk['duration'])}): пиков в плане — {len(plan)}.")
     return {
         "mode": "rosterplan",
-        "info": {"boss": boss, "difficulty": DIFFICULTY_NAMES.get(int(difficulty), ""), "minutes": minutes,
+        "info": {"boss": boss, "site": site, "difficulty": DIFFICULTY_NAMES.get(int(difficulty), ""), "minutes": minutes,
                  "target": _fmt_t(target), "phases": phases, "guild": meta.get("guild") or "",
                  "roster_source": meta["source"], "players": len(players), "healers": heal,
                  "base": {"guild": bk["guild"], "duration": _fmt_t(bk["duration"]),

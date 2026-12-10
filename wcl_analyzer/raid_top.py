@@ -29,7 +29,12 @@ def light_raid(client, code: str, fid: int, report: dict | None = None, difficul
     from . import game_data
     from .raid import analyze_raid
     # рейдовые кулдауны, героизм и бурсты DPS — всё в одной выборке кастов
-    ids = ", ".join(str(x) for x in sorted(game_data.cd_ids() | game_data.lust_ids() | game_data.dps_cd_ids()
+    site = getattr(client, "site", "www")
+    save_ids = game_data.cd_ids()
+    if site == "forever":
+        from .forever_saves import CAST_IDS
+        save_ids = CAST_IDS
+    ids = ", ".join(str(x) for x in sorted(save_ids | game_data.lust_ids() | game_data.dps_cd_ids()
                                          | game_data.tank_cd_ids()))
     tank_buffs = ", ".join(sorted({str(c["buff"]) for c in game_data.tank_cds() if c.get("buff")}))
     report = report or client.report(code)
@@ -61,7 +66,7 @@ def light_raid(client, code: str, fid: int, report: dict | None = None, difficul
             casts = client.events(code, fid, s, e, "Casts")
         got = {"taken": client.events(code, fid, s, e, "DamageTaken"), "casts": casts,
                "deaths": client.events(code, fid, s, e, "Deaths")}
-    raw = {"report": report, "fight": f, "site": getattr(client, "site", "www"),
+    raw = {"report": report, "fight": f, "site": site,
            "details": got.get("details") or client.player_details(code, fid),
            "taken": got["taken"], "casts": got["casts"], "deaths": got.get("deaths") or [], "pulls": [],
            "tank_buffs": got.get("tank_buffs") or [], "light": True}
@@ -117,11 +122,12 @@ def fetch_top_kills(client, encounter_id: int, difficulty: int, n: int = TOP_KIL
     return out
 
 
-def _roster_lines(roster: list[dict], plan: list[dict]) -> list[str]:
+def _roster_lines(roster: list[dict], plan: list[dict], site: str = "www") -> list[str]:
     out = []
     unused = [c for c in roster if not c["used"]]
     if unused:
-        out.append(f"Рейдовых кулдаунов в составе: {len(roster)}, ни разу не нажато: {len(unused)} — "
+        label = "Личных сейвов" if site == "forever" else "Рейдовых кулдаунов"
+        out.append(f"{label} в составе: {len(roster)}, ни разу не нажато: {len(unused)} — "
                    + ", ".join(f"{c['name']} ({c['player']})" for c in unused[:4]) + ("…" if len(unused) > 4 else ""))
     empty = [r for r in plan if not r.get("picks")]
     if empty:
@@ -201,13 +207,13 @@ def resolver(ref: dict, ref_ph: dict | None = None):
     return find
 
 
-def _split_scope(row: dict, r: dict | None, names: dict) -> None:
+def _split_scope(row: dict, r: dict | None, names: dict, personal: bool = False) -> None:
     from .game_data import scope
     row["top_raid"], row["top_self"] = [], []
     if not r:
         return
     for sid, _ in r["cds"].most_common():
-        lst = row["top_self"] if scope(sid) == "self" else row["top_raid"]
+        lst = row["top_self"] if personal or scope(sid) == "self" else row["top_raid"]
         if len(lst) < 2:
             lst.append(names.get(sid, f"#{sid}"))
 
@@ -267,7 +273,7 @@ def compare_with_top(R: dict, kills: list[dict]) -> dict | None:
     for row in rows:  # на рейд и на себя (усиление лекаря) — раздельно
         r = row.pop("_r") if "_r" in row else (ref.get(row.pop("_k", None)) if "_k" in row else None)
         row.pop("_k", None)
-        _split_scope(row, r, names)
+        _split_scope(row, r, names, X.get("site") == "forever")
 
     my_cover = (sum(1 for s in X.get("spikes", []) if s.get("covered_by")) / len(X["spikes"])) if X.get("spikes") else None
     tot = sum(r["kills"] for r in ref.values())
@@ -278,7 +284,7 @@ def compare_with_top(R: dict, kills: list[dict]) -> dict | None:
     return {"kills": [{"guild": k["guild"], "duration": _fmt_t(k["duration"]),
                        "url": f"{k.get('site_url') or 'https://www.warcraftlogs.com'}/reports/{k['code']}#fight={k['fight']}"}
                       for k in kills],
-            "n": len(kills), "rows": [{kk: v for kk, v in r.items() if not kk.startswith("_")}
+            "site": X.get("site"), "n": len(kills), "rows": [{kk: v for kk, v in r.items() if not kk.startswith("_")}
                                       for r in sorted(rows, key=lambda r: r["t"])],
             "my_cover": my_cover, "top_cover": top_cover, "plan": plan,
             "marks": sorted(marks, key=lambda m: m["t"])}
@@ -320,6 +326,7 @@ def make_plan(X: dict, ref: dict, late: list[dict], names: dict, phases: list[di
     Ваш бой длиннее, чем у топа: пики сопоставляются по фазе и номеру повторения в фазе (resolver), а пикам,
     которых у топа нет, план берёт образец с этой же способности у топа — какие кулдауны и сколько."""
     phases = phases or []
+    personal = X.get("site") == "forever"
 
     def ph_n(t: float) -> int | None:
         cur = None
@@ -399,13 +406,13 @@ def make_plan(X: dict, ref: dict, late: list[dict], names: dict, phases: list[di
 
     # Рейдовые сейвы и кулдауны лекарей на себя (Апофеоз, Древо Жизни…) планируются раздельно:
     # сейвы — по пикам, как у топа; кулдауны лекарей — вторым проходом на самые тяжёлые пики, своей заметкой
-    raid_keys = [k for k in cds if game_data.scope(k[1]) != "self"]
-    heal_keys = [k for k in cds if game_data.scope(k[1]) == "self"]
+    raid_keys = [k for k in cds if personal or game_data.scope(k[1]) != "self"]
+    heal_keys = [k for k in cds if not personal and game_data.scope(k[1]) == "self"]
 
     def fit_at(st, k):
         """Когда нажать кулдаун k на этот пик (None — нельзя): на один пик — разные игроки и разные способности:
         два одинаковых кулдауна одного класса (два «Ободряющих клича», два гимна) не складываются в пользу рейда."""
-        if any(k == p[0] or k[1] == p[0][1] for p in st["picks"]) or k[0] in st["players"]:
+        if k[0] in st["players"] or (not personal and any(k[1] == p[0][1] for p in st["picks"])):
             return None
         for lead in range(PRESS_WINDOW_S[1], PRESS_WINDOW_S[0] - 1, -1):
             at = press_at(st["ev"], lead)
@@ -552,11 +559,12 @@ def make_plan(X: dict, ref: dict, late: list[dict], names: dict, phases: list[di
         spare = [k for k in cds if k not in row["_keys"] and free(k, at)]
         busy = {cds[k]["player"] for k in row["_keys"]}  # сначала — другие игроки, не те, кто уже жмёт
         spare.sort(key=lambda k: (cds[k]["player"] in busy, -game_data.power(k[1]), cds[k]["cd"]))
-        seen, out = {k[1] for k in row["_keys"]}, []  # запасные — без повторов уже назначенной способности
+        seen, out = {k[0] if personal else k[1] for k in row["_keys"]}, []  # запасные — без повторов уже назначенной способности
         for k in spare:
-            if k[1] in seen:
+            key = k[0] if personal else k[1]
+            if key in seen:
                 continue
-            seen.add(k[1])
+            seen.add(key)
             out.append({"cd": cds[k]["name"], "player": cds[k]["player"], "cooldown": _fmt_t(cds[k]["cd"])})
             if len(out) >= MAX_SPARE:
                 break
@@ -644,8 +652,11 @@ def brief_lines(vs: dict | None) -> list[str]:
         return []
     out = []
     if vs["top_cover"] is not None and vs["my_cover"] is not None:
-        out.append(f"Лучшие киллы ({_n(vs['n'], 'килл', 'килла', 'киллов')}) закрывают рейдовыми кулдаунами "
-                   f"{vs['top_cover']:.0%} пиков урона, ваш рейд — {vs['my_cover']:.0%}")
+        if vs.get("site") == "forever":
+            out.append(f"Личные сейвы рядом с пиками урона: у топа {vs['top_cover']:.0%}, у вашего рейда {vs['my_cover']:.0%}")
+        else:
+            out.append(f"Лучшие киллы ({_n(vs['n'], 'килл', 'килла', 'киллов')}) закрывают рейдовыми кулдаунами "
+                       f"{vs['top_cover']:.0%} пиков урона, ваш рейд — {vs['my_cover']:.0%}")
     gaps = [r for r in vs["rows"] if r["my"] is not None and not r["my"] and (r["top_share"] or 0) >= 0.5]
     if gaps:
         g = gaps[0]

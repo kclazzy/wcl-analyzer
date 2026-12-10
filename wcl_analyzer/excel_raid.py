@@ -262,13 +262,14 @@ def _brief(wb, R, demo):
 # ---------------------------------------------------------- Урон по рейду
 def _damage(wb, R, demo):
     X = R.get("extras") or {}
+    cd_label = "Личные сейвы" if X.get("site") == "forever" else "Рейдовые кулдауны"
     T = X.get("damage_timeline") or []
     if not T:
         return
     s = Sheet(wb, "Урон по рейду", demo, {"A": 10, "B": 18, "C": 30, "D": 4, "E": 10, "F": 16, "G": 12,
                                           "H": 30, "I": 40})
     s.title("Когда рейд получает больше всего урона", "Урон по рейду без танков за каждые 5 секунд; "
-            "рейдовые кулдауны и самые тяжёлые моменты — справа.")
+            f"{cd_label.lower()} и самые тяжёлые моменты — справа.")
     top = s.row
     first, last = s.table(["Время", "Урон за 5 с", "Больше всего от"],
                           [[_mmss_val(x["t"]), x["damage"], x["ability"] or "—"] for x in T], [None, F_INT, None])
@@ -288,11 +289,11 @@ def _damage(wb, R, demo):
     s.row = top + 20
     s.ws.cell(row=s.row, column=5, value="Самые тяжёлые моменты").font = Font(name=FONT, bold=True, size=12, color="2E75B6")
     s.row += 1
-    s.table(["Когда", "Урон за 5 с", "Доля", "Механики", "Рейдовые кулдауны"],
+    s.table(["Когда", "Урон за 5 с", "Доля", "Механики", cd_label],
             [[h["time"], h["damage"], h["share"], ", ".join(h["abilities"]),
               ", ".join(h["cds"]) or "нет"] for h in sorted(X.get("heaviest", []), key=lambda h: h["t"])],
             [None, F_INT, F_PCT, None, None], col=5)
-    s.ws.cell(row=s.row, column=5, value="Рейдовые кулдауны").font = Font(name=FONT, bold=True, size=12, color="2E75B6")
+    s.ws.cell(row=s.row, column=5, value=cd_label).font = Font(name=FONT, bold=True, size=12, color="2E75B6")
     s.row += 1
     cds = X.get("raid_cds") or []
     f2, l2 = s.table(["Когда", "Кулдаун", "Игрок", "На пик урона", "Урон за 10 с после"],
@@ -601,33 +602,40 @@ def _plan_text(r: dict) -> str:
 
 def _vs_top(wb, R, demo):
     X = R.get("extras") or {}
+    forever = X.get("site") == "forever"
     V, T = X.get("vs_top"), X.get("pull_trend") or {}
-    if not V and not T.get("rows") and not X.get("roster_cds"):
+    if not V and not T.get("rows") and not X.get("roster_cds") and not forever:
         return
     s = Sheet(wb, "Против топа", demo, {"A": 26, "B": 30, "C": 36, "D": 22, "E": 30, "F": 10, "G": 10, "H": 10})
     s.title("Рейд против лучших киллов этого босса",
             "Пики урона сопоставлены по механике и её номеру в бою; кулдауны — по номеру способности.")
-    if V:
-        s.section("План рейдовых кулдаунов на следующий пулл",
+    if forever:
+        c = (X.get("consumables") or {}).get("resist_flask")
+        status = "нет данных" if c is None else ", ".join(c) or "нет у проверенных игроков"
+        s.section("Настой сопротивления на пулле", status)
+    plan = V["plan"] if V else X.get("plan") if forever else None
+    if plan:
+        s.section("План личных сейвов на следующий пулл" if forever else "План рейдовых кулдаунов на следующий пулл",
                   "Кулдауны состава (классы, спеки, взятые таланты) расставлены на пики с учётом перезарядки.")
         f, l = s.table(["Нажать в", "Пик", "Кулдауны и кто", "", "У топа здесь"],
                        [[r["time"] + (f" ({r['phase_name']} +{r['phase_time']})" if (r.get("phase") or 0) > 1
                                       and r.get("phase_time") else ""),
-                         r["mechanic"], _plan_text(r), "", r["top"] or "—"] for r in V["plan"]])
+                         r["mechanic"], _plan_text(r), "", r["top"] or "—"] for r in plan])
         s.ws.column_dimensions["C"].width = 70
-        if V["plan"]:
-            s.ws.conditional_formatting.add(f"C{f}:C{l}", CellIsRule(operator="equal", formula=['"нет свободного кулдауна"'], fill=RED))
+        s.ws.conditional_formatting.add(f"C{f}:C{l}", CellIsRule(operator="equal", formula=['"нет свободного кулдауна"'], fill=RED))
         from .raid_top import mrt_note
         boss = (R.get("info") or {}).get("boss", "")
-        for title, note in (("Заметка для MRT — сейвы рейда и кулдауны лекарей", mrt_note(V["plan"], boss)),):
-            if note:
-                s.section(title, "Скопируйте строки ниже целиком: в игре /mrt → Заметки → вставить → Отправить.")
-                for line in note.split("\n"):
-                    s.cell(s.row, 1, line)
-                    s.row += 1
+        note = mrt_note(plan, boss)
+        if note:
+            s.section("Заметка для MRT", "Скопируйте строки ниже целиком: в игре /mrt → Заметки → вставить → Отправить.")
+            for line in note.split("\n"):
+                s.cell(s.row, 1, line)
                 s.row += 1
+            s.row += 1
+    if V:
+        cover_label = "Личные сейвы рядом с пиком" if forever else "Закрыто кулдауном"
         s.section("Пики урона: ваш бой и лучшие киллы",
-                  f"Закрыто кулдауном: у топа {V['top_cover']:.0%}, у вас {V['my_cover']:.0%}." if V["top_cover"] is not None
+                  f"{cover_label}: у топа {V['top_cover']:.0%}, у вас {V['my_cover']:.0%}." if V["top_cover"] is not None
                   and V["my_cover"] is not None else None)
         def mine(r, k):
             if r["my"] is None:
@@ -637,21 +645,27 @@ def _vs_top(wb, R, demo):
                 lst = r["my"] if k == "my_raid" else []
             return ", ".join(lst) or ("нет" if k == "my_raid" else "—")
 
-        f, l = s.table(["Когда", "Пик", "Ваши: на рейд", "Ваши: на себя (усиление лекаря)", "У топа закрыт",
-                        "Топ: на рейд", "Топ: на себя"],
-                       [[r["time"], r["mechanic"], mine(r, "my_raid"), mine(r, "my_self"), _v(r["top_share"], 3),
-                         ", ".join(r.get("top_raid", r["top_cds"])) or "—", ", ".join(r.get("top_self") or []) or "—"]
-                        for r in V["rows"]],
-                       [None, None, None, None, F_PCT, None, None])
-        s.note("На рейд — действует сразу на всех (гимн, тотем, барьер). На себя — бафф лекаря, "
-               "усиливающий его исцеление (Апофеоз, Перерождение, Древо Жизни).")
-        if V["rows"]:
-            s.ws.conditional_formatting.add(f"C{f}:C{l}", CellIsRule(operator="equal", formula=['"нет"'], fill=RED))
+        if forever:
+            s.table(["Когда", "Пик", "Ваши личные сейвы", "Доля киллов топа с сейвом", "Личные сейвы топа"],
+                    [[r["time"], r["mechanic"], mine(r, "my_self"), _v(r["top_share"], 3),
+                      ", ".join(r.get("top_self") or []) or "—"] for r in V["rows"]],
+                    [None, None, None, F_PCT, None])
+        else:
+            f, l = s.table(["Когда", "Пик", "Ваши: на рейд", "Ваши: на себя (усиление лекаря)", "У топа закрыт",
+                            "Топ: на рейд", "Топ: на себя"],
+                           [[r["time"], r["mechanic"], mine(r, "my_raid"), mine(r, "my_self"), _v(r["top_share"], 3),
+                             ", ".join(r.get("top_raid", r["top_cds"])) or "—", ", ".join(r.get("top_self") or []) or "—"]
+                            for r in V["rows"]],
+                           [None, None, None, None, F_PCT, None, None])
+            s.note("На рейд — действует сразу на всех (гимн, тотем, барьер). На себя — бафф лекаря, "
+                   "усиливающий его исцеление (Апофеоз, Перерождение, Древо Жизни).")
+            if V["rows"]:
+                s.ws.conditional_formatting.add(f"C{f}:C{l}", CellIsRule(operator="equal", formula=['"нет"'], fill=RED))
         s.section("Лучшие киллы")
         s.table(["Время боя", "Гильдия", "Ссылка"], [[k["duration"], k["guild"], k["url"]] for k in V["kills"]],
                 links={2: lambda i: V["kills"][i]["url"]})
     if X.get("roster_cds"):
-        s.section("Рейдовые кулдауны состава", "У кого какой рейдовый кулдаун есть: откат, сколько раз нажат, сколько можно за бой.")
+        s.section("Личные сейвы состава" if forever else "Рейдовые кулдауны состава", "Кулдауны игроков: откат, сколько раз нажат, сколько можно за бой.")
         s.table(["Игрок", "Кулдаун", "Откуда известно", "Откат, с", "Нажато / можно за бой"],
                 [[c["player"], c["name"], c["source"], _v(c["cd"], 0), f"{c['used']} / {c['max_uses'] or '—'}"]
                  for c in X["roster_cds"]])
@@ -672,7 +686,8 @@ def write_saves_workbook(R: dict, path: str | Path, wb=None) -> Path:
         wb.remove(wb.active)
     demo = R["info"]["demo"]
     s = Sheet(wb, "Все боссы", demo, {"A": 34, "B": 14, "C": 16, "D": 12, "E": 60})
-    s.title(f"Рейдовые сейвы: {R['info']['title'] or R['info']['zone']}",
+    label = "Личные сейвы" if R["info"].get("site") == "forever" else "Рейдовые сейвы"
+    s.title(f"{label}: {R['info']['title'] or R['info']['zone']}",
             "На каждого босса — последний килл, а без киллов — лучший пулл. Подробный план — на листе босса.")
     s.table(["Босс", "Сложность", "Бой", "Пиков в плане", "Заметка MRT — скопировать целиком (ячейки ниже)"],
             [[b["boss"], b["difficulty"], ("килл " if b["kill"] else "вайп ") + b["duration"], len(b["plan"]),
@@ -734,11 +749,11 @@ def write_roster_plan_workbook(R: dict, path: str | Path, wb=None) -> Path:
             [[r["time"] + (f" ({r['phase_name']} +{r['phase_time']})" if (r.get("phase") or 0) > 1 and r.get("phase_time") else ""),
               r["mechanic"], _plan_text(r), r.get("top") or "—"] for r in R["plan"]])
     if R.get("mrt"):
-        s.section("Заметка для MRT — сейвы рейда и кулдауны лекарей", "В игре: /mrt → Заметки → вставить → Отправить.")
+        s.section("Заметка для MRT", "В игре: /mrt → Заметки → вставить → Отправить.")
         for line in R["mrt"].split("\n"):
             s.cell(s.row, 1, line)
             s.row += 1
-    s.section("Рейдовые кулдауны состава", "По классу и спеку; таланты в экспорте не видны: основные кулдауны спека, а таланты — если их жмут лучшие гильдии (колонка «Почему»).")
+    s.section("Личные сейвы состава" if I.get("site") == "forever" else "Рейдовые кулдауны состава", "По классу и спеку; таланты в экспорте не видны: основные кулдауны спека, а таланты — если их жмут лучшие гильдии (колонка «Почему»).")
     s.table(["Игрок", "Кулдаун", "Роль", "Откат, с", "Почему"],
             [[c["player"], c["name"], c["role"], _v(c["cd"], 0), c["source"]] for c in R["roster_cds"]])
     s.section("Киллы топа, на которые опирается план")

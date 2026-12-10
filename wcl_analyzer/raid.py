@@ -346,6 +346,8 @@ def _cd_kind(c: dict) -> str:
     """raid — рейдовый кулдаун из списка (гимн, тотем, барьер, клич…); heal — кулдаун лекаря на себя или
     найденный по логу (Апофеоз, Древо Жизни, Кокон, Растяжение времени…)."""
     from .game_data import scope
+    if c.get("scope") == "personal":
+        return "personal"
     return "raid" if c.get("source") == "список" and scope(c["id"]) == "raid" else "heal"
 
 
@@ -367,7 +369,7 @@ def heaviest_mrt(heaviest: list[dict], phases: list[dict]) -> list[dict]:
     out = []
     for hi_, h in enumerate(heaviest or []):
         mine = [p for p in h.get("cd_list") or [] if owner[(p["player"], p.get("id") or p["cd"], p["t"])][1] == hi_]
-        for kind in ("raid", "heal"):  # у рейдовых и у лекарей — своё время: первое нажатие своей группы
+        for kind in ("raid", "heal", "personal"):  # у рейдовых и у лекарей — своё время: первое нажатие своей группы
             picks = sorted([p for p in mine if p.get("kind", "raid") == kind], key=lambda p: p["t"])
             if not picks:
                 continue
@@ -722,6 +724,8 @@ def analyze_raid(raw: dict, avoidable: set | None = None) -> dict:
     no_potion = sorted(x["name"] for x in rows if x["potions"] == 0)
     if extras.get("consumables") is None:
         extras["consumables"] = {"checked": None, "no_flask": None, "no_food": None, "no_rune": None}
+    if raw.get("site") == "forever":
+        extras["consumables"].setdefault("resist_flask", None)
     extras["consumables"]["no_potion"] = no_potion
     extras["consumables"]["potion_source"] = "playerDetails" if pot_from_details else "касты"
 
@@ -864,8 +868,9 @@ def run_raid(client, url: str, fight=None, log=print, avoidable: set | None = No
     try:  # кулдауны состава — для плана сейвов на следующий пулл
         from .raid_cds import roster_cds
         from .talents import load_tree_data
-        R["extras"]["roster_cds"] = roster_cds(raw, R, talent_data if talent_data is not None
-                                               else load_tree_data(log, save=save_talents))
+        if talent_data is None and raw.get("site") != "forever":
+            talent_data = load_tree_data(log, save=save_talents)
+        R["extras"]["roster_cds"] = roster_cds(raw, R, talent_data)
     except Exception as e:  # noqa: BLE001
         log(f"Кулдауны состава не определены: {e}")
     try:  # окна на боссе: описание способности — усиливает ли урон по боссу
@@ -931,7 +936,7 @@ def run_raid(client, url: str, fight=None, log=print, avoidable: set | None = No
     X = R["extras"]
     vs = X.get("vs_top")
     X["plan"] = vs["plan"] if vs else make_plan(X, {}, [], {}, R["info"].get("phases"))
-    X["saves_brief"] = _bl(vs) + _roster_lines(X.get("roster_cds") or [], X["plan"])
+    X["saves_brief"] = _bl(vs) + _roster_lines(X.get("roster_cds") or [], X["plan"], X["site"])
     if X.get("vs_top_alt"):
         X["saves_brief_alt"] = _bl(X["vs_top_alt"]) + _roster_lines(X.get("roster_cds") or [], X["vs_top_alt"]["plan"])
     B = R["extras"].get("burst") or {}
@@ -967,19 +972,76 @@ def run_raid(client, url: str, fight=None, log=print, avoidable: set | None = No
 
 
 # ------------------------------------------------------- дополнительно
+def _forever_casts(players, casts_by, nm):
+    from .forever_saves import SAVES, save_id
+
+    out = []
+    for pid, p in players.items():
+        for t, ab in casts_by[pid]:
+            sid = save_id(ab)
+            if sid is None or SAVES[sid][0] != p["cls"]:
+                continue
+            name = nm(ab)
+            if name == f"Spell {ab}" or name.startswith("Unknown Ability #"):
+                name = SAVES[sid][2]
+            out.append({"t": t, "name": name, "player": p["name"], "role": p["role_ru"], "id": sid,
+                        "pid": pid, "source": "список", "scope": "personal"})
+    return out
+
+
+def _raid_casts(raw, players, casts_by, nm, dur, site):
+    # Рейдовые кулдауны: известные (по ID и названию) у любого класса + эвристика для лекарей
+    raid_cds = []
+    used_by_others = {ab for pid, cs in casts_by.items() if players.get(pid, {}).get("role") != "healer"
+                      for _, ab in cs}
+    is_trinket = _trinket_check(raw)
+    for pid, p in players.items():
+        per_ab = defaultdict(list)
+        for t, ab in casts_by[pid]:
+            per_ab[ab].append(t)
+        for ab, ts in per_ab.items():
+            name = nm(ab)
+            # не рейдовые сейвы и не боевые кулдауны лекаря: тринкеты, защита на себя, перемещение,
+            # сейвы на одну цель (Кокон, Подавление боли…) — в «нажатые кулдауны» и в MRT не попадают
+            if ab not in RAID_CD_IDS and (ab in NOT_RAID_CD_IDS or NOT_RAID_CD_RE.search(name) or is_trinket(pid, ab)
+                                          or ab in _gd.dps_cd_ids()):   # бурсты и Придание сил — не сейвы
+                continue
+            known = ab in RAID_CD_IDS or _gd.name_known(name, p.get("cls", ""), p.get("spec", ""))
+            if not known:
+                # угадываем сейв по логу только у спеков, которых нет в таблице (другие версии игры, новый спек):
+                # иначе сюда попадали тринкеты, бафы, боевое воскрешение, «Стазис (выпуск)», откидывания
+                if p["role"] != "healer" or (site == "www" and _gd.spec_covered(p.get("cls", ""), p.get("spec", ""))) or POTION_RE.search(name) or HEALTHSTONE_RE.search(name) \
+                        or LUST_RE.search(name) or ab in LUST_IDS or RACIAL_RE.match(name.strip()) \
+                        or ab in used_by_others:
+                    continue
+                gaps = [b - a for a, b in zip(ts, ts[1:])]
+                if not (len(ts) <= max(1, int(dur // 90) + 1) and (not gaps or min(gaps) >= 60)):
+                    continue
+            raid_cds += [{"t": t, "name": name, "player": p["name"], "role": p["role_ru"], "id": ab, "pid": pid,
+                          "source": "список" if known else "по логу"} for t in ts]
+    return raid_cds
+
+
 def _raid_extras(raw, players, rows, deaths, casts_by, cast_tgt, last_hits, taken, tanks, dur, kill,
                  rel, nm, owner, avoidable) -> dict:
     issues: dict[int, list] = defaultdict(list)
-    out: dict = {}
+    site = raw.get("site", "www")
+    forever = site == "forever"
+    out: dict = {"site": site}
 
     # 1. Расходники на пулле (ауры из CombatantInfo)
+    from .forever_saves import resist_flask
+
     cons = {}
     for ev in raw.get("combatant") or []:
         pid = int(ev.get("sourceID", -1))
         if pid not in players:
             continue
-        names = [a.get("name") or nm(a.get("ability")) for a in ev.get("auras") or []]
-        cons[pid] = {"flask": any(FLASK_RE.search(n or "") for n in names),
+        auras = ev.get("auras") or []
+        names = [a.get("name") or nm(a.get("ability", a.get("abilityGameID"))) for a in auras]
+        resist = forever and any(resist_flask(a, n) for a, n in zip(auras, names))
+        cons[pid] = {"flask": resist or any(FLASK_RE.search(n or "") for n in names),
+                     "resist_flask": resist,
                      "food": any(FOOD_RE.search(n or "") for n in names),
                      "rune": any(RUNE_RE.search(n or "") for n in names)}
     if cons:
@@ -987,6 +1049,8 @@ def _raid_extras(raw, players, rows, deaths, casts_by, cast_tgt, last_hits, take
         no_food = [players[p]["name"] for p, c in cons.items() if not c["food"]]
         out["consumables"] = {"checked": len(cons), "no_flask": no_flask, "no_food": no_food,
                               "no_rune": [players[p]["name"] for p, c in cons.items() if not c["rune"]]}
+        if forever:
+            out["consumables"]["resist_flask"] = sorted(players[p]["name"] for p, c in cons.items() if c["resist_flask"])
         for pid, c in cons.items():
             miss = [w for w, k in (("настоя", "flask"), ("еды", "food")) if not c[k]]
             if miss:
@@ -1032,38 +1096,8 @@ def _raid_extras(raw, players, rows, deaths, casts_by, cast_tgt, last_hits, take
     # Смерти в пик (от начала окна до 6 с после него) — признак опасного пика для плана сейвов
     for sp in spikes:
         sp["deaths"] = sum(1 for d in deaths if not d.get("wipe_tail") and sp["t"] <= d["t"] <= sp["t"] + 5 + 6)
-    # Рейдовые кулдауны: известные (по ID и названию) у любого класса + эвристика для лекарей
-    raid_cds = []
-    used_by_others = {ab for pid, cs in casts_by.items() if players.get(pid, {}).get("role") != "healer"
-                      for _, ab in cs}
-    is_trinket = _trinket_check(raw)
-    site = raw.get("site", "www")
-    for pid, p in players.items():
-        per_ab = defaultdict(list)
-        for t, ab in casts_by[pid]:
-            per_ab[ab].append(t)
-        for ab, ts in per_ab.items():
-            name = nm(ab)
-            # не рейдовые сейвы и не боевые кулдауны лекаря: тринкеты, защита на себя, перемещение,
-            # сейвы на одну цель (Кокон, Подавление боли…) — в «нажатые кулдауны» и в MRT не попадают
-            if ab not in RAID_CD_IDS and (ab in NOT_RAID_CD_IDS or NOT_RAID_CD_RE.search(name) or is_trinket(pid, ab)
-                                          or ab in _gd.dps_cd_ids()):   # бурсты и Придание сил — не сейвы
-                continue
-            known = ab in RAID_CD_IDS or _gd.name_known(name, p.get("cls", ""), p.get("spec", ""))
-            if not known:
-                # угадываем сейв по логу только у спеков, которых нет в таблице (другие версии игры, новый спек):
-                # иначе сюда попадали тринкеты, бафы, боевое воскрешение, «Стазис (выпуск)», откидывания
-                if p["role"] != "healer" or (site == "www" and _gd.spec_covered(p.get("cls", ""), p.get("spec", ""))) or POTION_RE.search(name) or HEALTHSTONE_RE.search(name) \
-                        or LUST_RE.search(name) or ab in LUST_IDS or RACIAL_RE.match(name.strip()) \
-                        or ab in used_by_others:
-                    continue
-                gaps = [b - a for a, b in zip(ts, ts[1:])]
-                if not (len(ts) <= max(1, int(dur // 90) + 1) and (not gaps or min(gaps) >= 60)):
-                    continue
-            raid_cds += [{"t": t, "name": name, "player": p["name"], "role": p["role_ru"], "id": ab, "pid": pid,
-                          "source": "список" if known else "по логу"} for t in ts]
-    raid_cds.sort(key=lambda c: c["t"])
-    raid_cds = merge_cd_ticks(raid_cds)
+    raid_cds = merge_cd_ticks(_forever_casts(players, casts_by, nm) if forever
+                             else _raid_casts(raw, players, casts_by, nm, dur, site))
     lo, hi = HEAL_CD_LEAD
     order = sorted(spikes, key=lambda x: x["t"])
     nxt = {id(a): (b["t"] if b else None) for a, b in zip(order, order[1:] + [None])}
@@ -1084,7 +1118,7 @@ def _raid_extras(raw, players, rows, deaths, casts_by, cast_tgt, last_hits, take
         cov = _uniq_cds([c for c in near[id(sp)] if press_owner.get(id(c)) is sp])
         sp["covered_by"] = [f"{c['name']} ({c['player']})" for c in cov]
         sp["covered_ids"] = sorted({c["id"] for c in cov})
-        sp["covered_self"] = [f"{c['name']} ({c['player']})" for c in cov if _gd.scope(c["id"]) == "self"]
+        sp["covered_self"] = [f"{c['name']} ({c['player']})" for c in cov if c.get("scope") == "personal" or _gd.scope(c["id"]) == "self"]
         sp["k"] = 1 + sum(1 for o in spikes if o is not sp and o["t"] < sp["t"] and o.get("ability_id") == sp.get("ability_id"))
         sp["time"] = _fmt_t(sp["t"])
         sp["damage"] = round(sp["damage"])

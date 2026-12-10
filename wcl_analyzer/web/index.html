@@ -1650,9 +1650,12 @@ function renderTalents(T, el){
 
 /* Вкладка разбора игрока: какие рейдовые защитные кулдауны были нажаты в самые тяжёлые моменты
    и что в те же моменты жмут лучшие гильдии */
+const foreverSavesHint = "Личный сейв защищает игрока, которому он назначен. Перед пуллом с магическим уроном можно выпить настой сопротивления.";
+
 function renderRaidPeaks(P, el){
   if (!P) { el.innerHTML = box("Рейдовые кулдауны в пики урона", "", '<p class="empty">Нет данных: урон по рейду для этого боя не загрузился. </p>'); return; }
   const X = P.extras || {}, V = X.vs_top, H = [...(X.heaviest || [])].sort((a, b) => a.t - b.t), TP = (P.info || {}).top_progress;  // по ходу боя
+  const forever = X.site === "forever";
   const HT = (TP ? TP.guild + " — " : "") + ((P.info||{}).boss || "");
   /* Заметка MRT — одна, там, где она подробнее: в плане сейвов или в самых тяжёлых моментах */
   const PL = X.plan || (V && V.plan) || [], HM = (X.heaviest_mrt || []).map(x => ({mrt: x.mrt, t: x.t}));
@@ -1661,38 +1664,38 @@ function renderRaidPeaks(P, el){
   const where = (w, n) => `<p class="hint" style="margin-top:12px">Заметка MRT — под таблицей «${esc(w)}»: там она подробнее (${n} ${plural(n,"нажатие","нажатия","нажатий")}).</p>`;
   el.innerHTML = `
     ${(P.brief||[]).length ? `<div class="box brief"><ul class="lines">${P.brief.map(l=>`<li>${esc(l)}</li>`).join("")}</ul></div>` : ""}
-    ${box("Урон по рейду и рейдовые кулдауны", "Урон по рейду без танков за каждые 5 секунд. Красные точки — самые тяжёлые моменты, треугольники — рейдовые кулдауны вашего рейда (красная обводка — нажат вне пиков)" + (V ? ", полые бирюзовые — что жмут лучшие киллы." : "."),
+    ${box(forever ? "Урон по рейду и личные сейвы" : "Урон по рейду и рейдовые кулдауны", forever ? "Урон по рейду без танков за каждые 5 секунд. Треугольники отмечают личные сейвы игроков." : "Урон по рейду без танков за каждые 5 секунд. Красные точки — самые тяжёлые моменты, треугольники — рейдовые кулдауны вашего рейда (красная обводка — нажат вне пиков)" + (V ? ", полые бирюзовые — что жмут лучшие киллы." : "."),
       '<div class="chart" style="height:300px"><canvas id="cRaidDmg"></canvas></div>')}
-    ${(R => R.length ? box("План сейвов на следующий пулл", "Кулдауны всего состава — классы и спеки, взятые таланты — расставлены на пики с учётом перезарядки: нажать за 1–5 с до пика. Сколько сейвов на пик — по тому, сколько жмут лучшие гильдии, и по тяжести пика (до трёх, разных игроков). «Запасные» — что ещё откатано к этому моменту и не сломает остальной план. «Как у топа» — тот же кулдаун на этот пик жмут лучшие гильдии.",
+    ${(R => R.length ? box("План сейвов на следующий пулл", forever ? foreverSavesHint : "Кулдауны всего состава — классы и спеки, взятые таланты — расставлены на пики с учётом перезарядки: нажать за 1–5 с до пика. Сколько сейвов на пик — по тому, сколько жмут лучшие гильдии, и по тяжести пика (до трёх, разных игроков). «Запасные» — что ещё откатано к этому моменту и не сломает остальной план. «Как у топа» — тот же кулдаун на этот пик жмут лучшие гильдии.",
       planTable(R, (P.info||{}).boss, (P.info||{}).phases, heavyWins ? where(TP ? `Самые тяжёлые моменты боя ${TP.guild}` : "Самые тяжёлые моменты вашего боя", nHeavy) : null)) : "")(PL)}
     ${V ? `<div class="box"><h3>Пики урона: что нажал ваш рейд и что жмёт топ</h3>
       <p class="sub">Пики сопоставлены по механике и её номеру. Лучшие киллы${V.difficulty?` той же сложности (${esc(V.difficulty)})`:""}: ${V.kills.map(k=>`<a href="${esc(k.url)}" target="_blank" rel="noopener">${esc(k.guild)}</a> (${esc(k.duration)})`).join(", ")}.
-      Кулдауном закрыто: у топа ${pct(V.top_cover,0)}, у вашего рейда ${pct(V.my_cover,0)}.</p>` +
-      `<p class="sub"><span class="tag k-spell">на рейд</span> — действует сразу на всех: гимн, тотем, барьер, ободряющий клич.
-        <span class="tag k-trinket">на себя</span> — бафф лекаря, который усиливает его исцеление: Апофеоз, Перерождение, Древо Жизни.</p>` +
-      table(["Когда","Пик","Ваш рейд нажал","У топа закрыт","Чем закрывает топ"], V.rows.map(r=>[r.time, esc(r.mechanic),
-        r.my==null ? '<span style="color:var(--muted)">не дошли</span>' : scopeCell(r.my_raid!==undefined ? r.my_raid : r.my, r.my_self||[], true),
+      ${forever ? "Личный сейв рядом с пиком" : "Кулдауном закрыто"}: у топа ${pct(V.top_cover,0)}, у вашего рейда ${pct(V.my_cover,0)}.</p>` +
+      (forever ? "" : `<p class="sub"><span class="tag k-spell">на рейд</span> — действует сразу на всех: гимн, тотем, барьер, ободряющий клич.
+        <span class="tag k-trinket">на себя</span> — бафф лекаря, который усиливает его исцеление: Апофеоз, Перерождение, Древо Жизни.</p>`) +
+      table(["Когда","Пик","Ваш рейд нажал",forever ? "Топ: доля киллов с сейвом" : "У топа закрыт", forever ? "Личные сейвы топа" : "Чем закрывает топ"], V.rows.map(r=>[r.time, esc(r.mechanic),
+        r.my==null ? '<span style="color:var(--muted)">не дошли</span>' : scopeCell(r.my_raid!==undefined ? r.my_raid : r.my, r.my_self||[], true, forever),
         r.top_share==null ? "—" : pct(r.top_share,0),
         r.top_raid!==undefined ? scopeCell(r.top_raid, r.top_self||[], false) : esc((r.top_cds||[]).join(", ")||"—")]),
         {num:[3], cls:"wide", flag:i=>{const r=V.rows[i]; return r.my!=null && !r.my.length && (r.top_share||0)>=0.5;}}) + "</div>" : ""}
     ${box(TP ? `Самые тяжёлые моменты боя ${TP.guild}` : "Самые тяжёлые моменты вашего боя", "5 секунд с наибольшим уроном по рейду, по ходу боя. Кулдаун засчитан, если нажат за 8 с до момента или во время него."
-        + ((X.heaviest_mrt||[]).length ? " Заметка MRT с этими нажатиями (сейвы рейда и кулдауны лекарей, у каждой строки — время первого нажатия) — здесь, если она подробнее плана сейвов." : ""),
-      table(["Когда","Урон за 5 с","Доля боя","Механики","Нажатые рейдовые кулдауны"], H.map(h=>[h.time, num(h.damage), pct(h.share,0), esc(h.abilities.join(", ")),
+        + (!forever && (X.heaviest_mrt||[]).length ? " Заметка MRT с этими нажатиями (сейвы рейда и кулдауны лекарей, у каждой строки — время первого нажатия) — здесь, если она подробнее плана сейвов." : ""),
+      table(["Когда","Урон за 5 с","Доля боя","Механики",forever ? "Нажатые личные сейвы" : "Нажатые рейдовые кулдауны"], H.map(h=>[h.time, num(h.damage), pct(h.share,0), esc(h.abilities.join(", ")),
         h.cds.length?esc([...new Set(h.cds)].join(", ")):'<span class="worse">ничего</span>']), {num:[1,2], empty:"Нет данных об уроне.", flag:i=>!H[i].cds.length})
-      + (heavyWins || !PL.length ? mrtBlock(HM, HT, {label: "Скопировать для MRT", hint: "Одна заметка: сейвы рейда и кулдауны лекарей по времени."})
+      + (heavyWins || !PL.length ? mrtBlock(HM, HT, {label: "Скопировать для MRT", hint: forever ? "Личные сейвы игроков по времени." : "Одна заметка с кулдаунами по времени."})
          : nHeavy ? where("План сейвов на следующий пулл", nPlan) : ""))}
-    ${(X.roster_cds||[]).length ? box("Рейдовые кулдауны состава", "У кого какой рейдовый кулдаун есть и сколько раз его можно нажать за бой при этой перезарядке. Красным — ни разу не нажат.",
+    ${(X.roster_cds||[]).length ? box(forever ? "Личные сейвы состава" : "Рейдовые кулдауны состава", "У кого какой кулдаун есть и сколько раз его можно нажать за бой. Красным — ни разу не нажат.",
       table(["Игрок","Кулдаун","Откат","Нажато","Можно за бой","Откуда известно"], X.roster_cds.map(c=>[`${esc(c.player)} <span style="color:var(--muted);font-size:13.5px">${esc(who(c.cls, c.spec))}</span>`,
         esc(c.name), mmss(c.cd).replace(/,0$/,""), num(c.used), c.max_uses==null?"—":num(c.max_uses), esc(c.source)]), {num:[2,3,4], flag:i=>!X.roster_cds[i].used})) : ""}`;
   raidDamageChart(P);
 }
 
 /* Кулдауны на пик: сначала действующие на весь рейд, ниже — баффы лекаря на себя */
-function scopeCell(raid, self, mine){
+function scopeCell(raid, self, mine, forever = false){
   const line = (tag, cls, lst) => lst.length ? `<div style="margin:2px 0"><span class="tag ${cls}">${tag}</span> ${esc(lst.join(", "))}</div>` : "";
   if (!raid.length && !self.length) return mine ? '<span class="worse">ничего</span>' : "—";
   return line("на рейд", "k-spell", raid) + line("на себя", "k-trinket", self)
-    + (mine && !raid.length ? '<div class="worse" style="font-size:13.5px">на весь рейд — ничего</div>' : "");
+    + (mine && !raid.length && !forever ? '<div class="worse" style="font-size:13.5px">на весь рейд — ничего</div>' : "");
 }
 
 /* План сейвов: на пик — один или два кулдауна; у каждого — откат и когда он снова готов */
@@ -1764,7 +1767,7 @@ function planTable(plan, title, phases, mrtElsewhere){
   const ph = (phases||[]).length > 1 ? `<p class="hint" style="margin:0 0 8px">Фазы этого боя: ${phases.map(p=>`<b>${esc(p.name)}</b>${p.intermission?' <span class="tag MEDIUM">переход</span>':""} с ${btT(p.t)}`).join(" · ")}.
     Время от начала фазы показано под «Нажать в» — по нему и ставятся таймеры MRT: если фаза придёт раньше или позже, сейвы сдвинутся вместе с ней.
     Кулдаун, который жмётся в разных фазах, планируется с запасом 10 с на смещение фазы.</p>` : "";
-  return ph + planRows(plan) + (mrtElsewhere || mrtBlock(plan, title, {label: "Скопировать для MRT", hint: "Одна заметка: сейвы рейда и кулдауны лекарей по времени."}));
+  return ph + planRows(plan) + (mrtElsewhere || mrtBlock(plan, title, {label: "Скопировать для MRT", hint: "Одна заметка с кулдаунами по времени."}));
 }
 function planRows(plan){
   return table(["Нажать в","Пик","Кулдауны и кто"], plan.map(r=>{
@@ -1812,7 +1815,7 @@ function raidDamageChart(R){
          const near = T.filter(x=>x.t+5 > h.t && x.t < h.t+5).sort((a,b)=>b.damage-a.damage)[0] || {t:h.t, damage:h.damage};
          return {x:near.t+2.5, y:near.damage, h};}), backgroundColor:C.bad, borderColor:"#fff",
        borderWidth:2, pointRadius:7, pointHoverRadius:9, order:1},
-      {type:"scatter", label:"Рейдовые кулдауны", data:cds.map((c,i)=>({x:c.t, y:maxD*(1.07 + (i%2)*0.07), c})), pointStyle:"triangle", rotation:180,
+      {type:"scatter", label:X.site === "forever" ? "Личные сейвы" : "Рейдовые кулдауны", data:cds.map((c,i)=>({x:c.t, y:maxD*(1.07 + (i%2)*0.07), c})), pointStyle:"triangle", rotation:180,
        backgroundColor:cds.map(c=>roleC[c.role]||C.muted), borderColor:cds.map(c=>c.on_peak?"#16213A":C.bad), borderWidth:cds.map(c=>c.on_peak?1:2.5),
        pointRadius:9, pointHoverRadius:11, order:2},
       ...(((X.vs_top||{}).marks||[]).length ? [{type:"scatter", label:"Кулдауны лучших киллов", data:X.vs_top.marks.map(m=>({x:m.t, y:maxD*1.32, m})),
@@ -1821,7 +1824,7 @@ function raidDamageChart(R){
       plugins:{legend:{position:"bottom", labels:{usePointStyle:true}}, tooltip:{callbacks:{
         title:items=>{const r=items[0].raw; return r.m ? mmss(r.m.t) : r.c ? mmss(r.c.t) : r.h ? r.h.time : `${mmss(r.x-2.5)}–${mmss(r.x+2.5)}`;},
         label:c=>{const r=c.raw; if (r.m) return `У лучших киллов здесь: ${r.m.name}`; if (r.c) return `${r.c.name} — ${r.c.player} (${r.c.role})${r.c.on_peak?", на пик "+r.c.on_peak:", вне пиков урона"}`;
-          if (r.h) return [`${num(r.h.damage)} урона за 5 с (${pct(r.h.share,0)} всего урона)`, `«${r.h.abilities.join("», «")}»`, r.h.cds.length?"Кулдауны: "+r.h.cds.join(", "):"Рейдовых кулдаунов не было"];
+          if (r.h) return [`${num(r.h.damage)} урона за 5 с (${pct(r.h.share,0)} всего урона)`, `«${r.h.abilities.join("», «")}»`, r.h.cds.length?"Кулдауны: "+r.h.cds.join(", "):"Кулдаунов не было"];
           return `${num(r.y)} урона${r.a?" — больше всего «"+r.a+"»":""}`;}}}},
       scales:{x:{type:"linear", min:0, max:R.info.duration_s, ticks:{callback:v=>mmss(v).replace(/,0$/,""), stepSize:30}, title:{display:true,text:"время боя"}},
               y:{beginAtZero:true, max:maxD*(((X.vs_top||{}).marks||[]).length ? 1.42 : 1.22), ticks:{callback:v=>v>=1e6?(v/1e6).toFixed(0)+" млн":num(v)}, title:{display:true,text:"урон за 5 с"}}}}});
@@ -1969,6 +1972,7 @@ function renderPlayerAll(R, bossFid, noScroll){
 function renderRosterPlan(R){
   charts.splice(0).forEach(c => c.destroy());
   const I = R.info, el = resEl(), C = R.roster_cds || [];
+  const forever = I.site === "forever";
   const byPlayer = {};
   C.forEach(c => (byPlayer[c.player] = byPlayer[c.player] || []).push(c));
   el.innerHTML = `
@@ -1979,15 +1983,15 @@ function renderRosterPlan(R){
       </div>
       <div class="side"><a class="btn you" href="${R.excel}" download>Скачать Excel</a></div>
     </div>
-    ${box("План сейвов", "Пики урона и самые тяжёлые моменты киллов топа длительностью ближе всего к вашим минутам. Кулдауны вашего состава расставлены с учётом перезарядки: нажать за 1–5 с до пика. Со 2-й фазы время — от начала фазы, поэтому заметка подстроится, если фаза придёт раньше или позже.",
+    ${box("План сейвов", forever ? foreverSavesHint : "Пики урона и самые тяжёлые моменты киллов топа длительностью ближе всего к вашим минутам. Кулдауны вашего состава расставлены с учётом перезарядки: нажать за 1–5 с до пика. Со 2-й фазы время — от начала фазы, поэтому заметка подстроится, если фаза придёт раньше или позже.",
       (R.plan||[]).length ? planTable(R.plan, I.boss, I.phases) : '<p class="empty">У киллов топа не нашлось пиков урона, на которые нужны сейвы.</p>')}
     ${(R.heaviest||[]).length ? box(`Самые тяжёлые моменты образца (${esc(I.base.guild)})`, "5 секунд с наибольшим уроном по рейду у образца — и что на них нажала эта гильдия.",
       table(["Когда","Урон за 5 с","Механики","Что нажали"], R.heaviest.map(h => [h.time, num(h.damage), esc((h.abilities||[]).join(", ")),
         h.cds.length ? esc([...new Set(h.cds)].join(", ")) : '<span class="worse">ничего</span>']), {num:[1]})) : ""}
-    ${box("Рейдовые кулдауны состава", "Талантов в экспорте нет: основные кулдауны — по классу и спеку, кулдауны-таланты — если их жмут лучшие гильдии на этом боссе. Если у игрока другой талант — поменяйте строку в заметке.",
+    ${box(forever ? "Личные сейвы состава" : "Рейдовые кулдауны состава", "Талантов в экспорте нет: основные кулдауны — по классу и спеку, кулдауны-таланты — если их жмут лучшие гильдии на этом боссе. Если у игрока другой талант — поменяйте строку в заметке.",
       table(["Игрок","Кулдауны"], Object.entries(byPlayer).map(([p, cs]) => [`${esc(p)} <span style="color:var(--muted);font-size:13.5px">${esc(who(cs[0].cls, cs[0].spec))}</span>`,
         cs.map(c => `${esc(c.name)} <span style="color:var(--muted);font-size:13.5px">· откат ${mmss(c.cd).replace(/,0$/,"")} · ${esc(c.source)}</span>`).join("<br>")]))
-      + ((R.players||[]).filter(p => !byPlayer[p.name]).length ? `<p class="hint">Без рейдовых кулдаунов: ${R.players.filter(p => !byPlayer[p.name]).map(p => esc(p.name)).join(", ")}.</p>` : ""))}
+      + ((R.players||[]).filter(p => !byPlayer[p.name]).length ? `<p class="hint">${forever ? "Личные сейвы не определены" : "Без рейдовых кулдаунов"}: ${R.players.filter(p => !byPlayer[p.name]).map(p => esc(p.name)).join(", ")}.</p>` : ""))}
     ${box("Киллы топа, на которые опирается план", "", `<ul class="lines">${(R.kills||[]).map(k => `<li><a href="${esc(k.url)}" target="_blank" rel="noopener">${esc(k.guild)}</a> — ${esc(k.duration)}</li>`).join("")}</ul>`)}`;
   el.hidden = false;
   el.scrollIntoView({behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth"});
@@ -2000,7 +2004,7 @@ function renderSaves(R){
   el.innerHTML = `
     ${I.demo?'<div class="demo-flag">Демо: в демо-отчёте один босс — на настоящем отчёте вкладка будет на каждого</div>':""}
     <div class="hero"><div>
-        <div class="who"><strong>Рейдовые сейвы на всех боссов</strong>${esc(I.title || I.zone)}${I.zone && I.title ? " · " + esc(I.zone) : ""}.
+        <div class="who"><strong>${I.site === "forever" ? "Личные сейвы" : "Рейдовые сейвы"} на всех боссов</strong>${esc(I.title || I.zone)}${I.zone && I.title ? " · " + esc(I.zone) : ""}.
           Героическая и эпохальная сложность. На каждого босса — последний килл, а если киллов не было — лучший пулл.</div>
         <div class="dps">${B.length} <small>${plural(B.length,"босс","босса","боссов")} · ${esc(I.difficulty)}</small></div>
         ${(R.skipped||[]).length ? `<div class="gapline">Пропущено: ${R.skipped.map(x=>esc(x.boss)).join(", ")}</div>` : ""}
@@ -2318,7 +2322,9 @@ function renderRaid(R){
           const cell = (v, ok) => v == null ? '<span style="color:var(--muted)">нет данных</span>' : v.length ? esc(v.join(", ")) : ok;
           return box("Расходники на пулле", (c.checked != null ? `Проверено игроков: ${c.checked}. ` : "") + "Боевое зелье — за весь бой.",
             table(["Чего не было","Игроки"], [["Настой", cell(c.no_flask, "у всех есть")], ["Еда", cell(c.no_food, "у всех есть")],
-              ["Руна", cell(c.no_rune, "у всех есть")], ["Боевое зелье", cell(c.no_potion, "все использовали")]]));
+              ...(X.site === "forever" ? [] : [["Руна", cell(c.no_rune, "у всех есть")]]), ["Боевое зелье", cell(c.no_potion, "все использовали")]])
+            + (X.site === "forever" ? table(["Расходник на пулле", "Игроки"],
+              [["Настой сопротивления", cell(c.resist_flask, "нет у проверенных игроков")]]) : ""));
         })() : ""}
     </div>
     <div>

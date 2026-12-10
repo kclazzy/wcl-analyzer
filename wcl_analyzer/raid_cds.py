@@ -17,8 +17,12 @@ def _norm(s) -> str:
     return "".join(ch for ch in str(s or "") if ch.isalnum()).lower()
 
 
-def candidates(cls: str, spec: str) -> list[tuple]:
+def candidates(cls: str, spec: str, site: str = "www") -> list[tuple]:
     """Рейдовые кулдауны спека из таблицы игровых данных: [(id, название, откат, основной)]."""
+    if site == "forever":
+        from .forever_saves import SAVES
+        return [(sid, ru, cd, core, en) for sid, (owner, en, ru, cd, core) in SAVES.items()
+                if _norm(owner) == _norm(cls)]
     c, s = _norm(cls), _norm(spec)
     return [(int(x["id"]), x["name"], float(x["cd"]), bool(x.get("core")), x.get("en") or x["name"])
             for x in game_data.raid_cds()
@@ -72,15 +76,20 @@ def _taken_spells(combatant: list, talent_data, players: list[dict]) -> dict[int
 
 def roster_cds(raw: dict, R: dict, talent_data=None) -> list[dict]:
     """Все рейдовые кулдауны состава с перезарядкой и источником (почему считаем, что он есть)."""
+    site = raw.get("site", "www")
     players = _players(raw.get("details") or {})
     names = {int(a["gameID"]): a.get("name") for a in ((raw.get("report") or {}).get("masterData") or {}).get("abilities") or []
              if a.get("gameID") is not None}
     # Лог на английском — и не нажатые кулдауны называем по-английски, чтобы в плане не было смеси языков
     latin = sum(1 for n in names.values() if n and n.isascii()) > len(names) / 2
     pressed = defaultdict(list)
+    pressed_names = {}
     for c in (R.get("extras") or {}).get("raid_cds") or []:
         if c.get("pid") is not None and c.get("id") is not None:
-            pressed[(int(c["pid"]), int(c["id"]))].append(float(c["t"]))
+            key = (int(c["pid"]), int(c["id"]))
+            pressed[key].append(float(c["t"]))
+            if site == "forever":
+                pressed_names[key] = c["name"]
     try:
         taken = _taken_spells(raw.get("combatant") or [], talent_data, players)
     except Exception:  # noqa: BLE001 — без талантов план строится по основным кулдаунам спеков
@@ -89,7 +98,7 @@ def roster_cds(raw: dict, R: dict, talent_data=None) -> list[dict]:
     out = []
     for p in players:
         tk = taken.get(p["id"]) if taken is not None else None
-        for sid, name_ru, cd, core, name_en in candidates(p["cls"], p["spec"]):
+        for sid, name_ru, cd, core, name_en in candidates(p["cls"], p["spec"], site):
             ts = sorted(pressed.get((p["id"], sid), []))
             if ts:
                 source = f"нажимал в бою: {len(ts)}"
@@ -109,7 +118,7 @@ def roster_cds(raw: dict, R: dict, talent_data=None) -> list[dict]:
             gaps = [b - a for a, b in zip(ts, ts[1:])]
             real_cd = round(min([cd] + [g for g in gaps if g > 20]) if gaps else cd, 1)
             out.append({"pid": p["id"], "player": p["name"], "role": p["role"], "cls": p["cls"], "spec": p["spec"],
-                        "id": sid, "name": names.get(sid) or (name_en if latin else name_ru), "cd": real_cd, "used": len(ts),
+                        "id": sid, "name": pressed_names.get((p["id"], sid)) or names.get(sid) or (name_en if latin else name_ru), "cd": real_cd, "used": len(ts),
                         "max_uses": int(dur // real_cd) + 1 if dur else None, "source": source})
     out.sort(key=lambda c: (c["role"] != "Лекарь", c["player"], -c["cd"]))
     return out

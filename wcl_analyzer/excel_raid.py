@@ -586,6 +586,8 @@ def _timeline(wb, R, demo):
 # ------------------------------------------------------------- Против топа
 def _plan_text(r: dict) -> str:
     """«Божественный гимн — Элария (откат 3:00, снова готов в 4:05); …»"""
+    if r.get("unknown_targets"):
+        return "Цели неизвестны — личный сейв по фактической цели"
     picks = r.get("picks")
     if picks is None:  # разборы старых версий
         return (r["cd"] + " — " + (r["player"] or "") + (" (как у топа)" if r["like_top"] else "")) if r["cd"] else "нет свободного кулдауна"
@@ -614,6 +616,11 @@ def _vs_top(wb, R, demo):
         c = consumables.get("resist_flask")
         status = "нет данных" if c is None else ", ".join(c) or "нет у проверенных игроков"
         s.section("Настой сопротивления на пулле", status)
+        flasks = consumables.get("other_flasks") or []
+        if flasks:
+            s.table(["Другие настои на пулле", "Игроки"],
+                    [[f["name"], ", ".join(f["players"])] for f in flasks],
+                    links={0: lambda i: flasks[i]["url"]})
         if consumables.get("unknown_auras"):
             s.note("Нет данных об аурах: " + ", ".join(consumables["unknown_auras"]))
     plan = V["plan"] if V else X.get("plan") if forever else None
@@ -637,11 +644,13 @@ def _vs_top(wb, R, demo):
                 s.row += 1
             s.row += 1
     if V:
-        cover_label = "Личные сейвы рядом с пиком" if forever else "Закрыто кулдауном"
+        cover_label = "Пики с активными личными сейвами" if forever else "Закрыто кулдауном"
         s.section("Пики урона: ваш бой и лучшие киллы",
                   f"{cover_label}: у топа {V['top_cover']:.0%}, у вас {V['my_cover']:.0%}." if V["top_cover"] is not None
                   and V["my_cover"] is not None else None)
         def mine(r, k):
+            if r.get("coverage_known") is False:
+                return "нет данных об аурах"
             if r["my"] is None:
                 return "не дошли"
             lst = r.get(k)

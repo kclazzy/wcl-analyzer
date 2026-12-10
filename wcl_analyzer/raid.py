@@ -202,6 +202,9 @@ def fetch_raid_raw(client, url: str, fight=None, log=print, pull_deaths: bool = 
                     raw[key] = client.events(code, fid, s, e, "Buffs", filter_expression=f"ability.id in ({ids})")
                 except Exception:  # noqa: BLE001 — баффы необязательны
                     pass
+    if raw["site"] == "forever":
+        from .forever_damage import fetch_buffs
+        raw["personal_buffs"] = fetch_buffs(client, code, fid, s, e)
     try:
         raw["rankings"] = client.report_rankings(code, fid) if f.get("kill") else None
     except Exception as ex:  # noqa: BLE001 — parse не обязателен
@@ -1035,11 +1038,12 @@ def _raid_extras(raw, players, rows, deaths, casts_by, cast_tgt, last_hits, take
     out: dict = {"site": site}
 
     # 1. Расходники на пулле (ауры из CombatantInfo)
-    from .forever_saves import RESIST_FLASK_ITEM, resist_flask
+    from .forever_saves import RESIST_FLASK_ITEM, other_flask, resist_flask
     from .wowhead import forever_item_url
     from .raid_tank import _school
 
     cons = {}
+    other_flasks = defaultdict(set)
     for ev in raw.get("combatant") or []:
         pid = int(ev.get("sourceID", -1))
         if pid not in players:
@@ -1048,8 +1052,18 @@ def _raid_extras(raw, players, rows, deaths, casts_by, cast_tgt, last_hits, take
             continue
         auras = ev.get("auras") or []
         names = [a.get("name") or nm(a.get("ability", a.get("abilityGameID"))) for a in auras]
-        resist = forever and any(resist_flask(a, n) for a, n in zip(auras, names))
-        cons[pid] = {"flask": resist or any(FLASK_RE.search(n or "") for n in names),
+        resist = False
+        has_flask = False
+        for aura, name in zip(auras, names):
+            if forever and resist_flask(aura, name):
+                resist = True
+                continue
+            other = other_flask(aura, name) if forever else None
+            if other or FLASK_RE.search(name):
+                has_flask = True
+                if forever:
+                    other_flasks[other or (name, None)].add(players[pid]["name"])
+        cons[pid] = {"flask": resist or has_flask,
                      "resist_flask": resist,
                      "food": any(FOOD_RE.search(n or "") for n in names),
                      "rune": any(RUNE_RE.search(n or "") for n in names)}
@@ -1071,19 +1085,20 @@ def _raid_extras(raw, players, rows, deaths, casts_by, cast_tgt, last_hits, take
         if out["consumables"] is None:
             out["consumables"] = dict.fromkeys(("checked", "no_flask", "no_food", "no_rune", "resist_flask"))
         out["consumables"]["resist_flask_url"] = forever_item_url(RESIST_FLASK_ITEM)
+        out["consumables"]["other_flasks"] = [
+            {"name": name, "players": sorted(who), "url": forever_item_url(item) if item else None}
+            for (name, item), who in sorted(other_flasks.items(), key=lambda entry: entry[0][0])
+        ]
         out["consumables"]["unknown_auras"] = sorted(p["name"] for pid, p in players.items() if pid not in cons)
     schools = _school(raw) if forever else {}
 
     # 2. Пики урона по рейду и рейдовые кулдауны лекарей
     per_s = defaultdict(float)
     who_s = defaultdict(set)
-    targets_by_hit = defaultdict(set)
     for pid, hits in last_hits.items():
         if pid in tanks:
             continue
         for t, ab, a in hits:
-            if forever:
-                targets_by_hit[(int(t), ab)].add(pid)
             per_s[int(t)] += a
             who_s[int(t)].add(pid)
     n_nt = max(1, sum(1 for p in players if p not in tanks))
@@ -1091,7 +1106,7 @@ def _raid_extras(raw, players, rows, deaths, casts_by, cast_tgt, last_hits, take
     win_end = int(dur) + 1 if kill else max(5, int(dur - WIPE_TAIL_S))
     win = [sum(per_s.get(i + k, 0.0) for k in range(5)) for i in range(win_end)]
     spikes = []
-    if win and max(win) > 0:
+    if not forever and win and max(win) > 0:
         # 2,5 медианы — только пока это ниже 60% максимума: на боях с ровным плотным уроном медиана высокая,
         # и такой порог оказывался выше самого сильного пика — пиков (и плана сейвов) не было вовсе
         top = max(win)
@@ -1118,38 +1133,47 @@ def _raid_extras(raw, players, rows, deaths, casts_by, cast_tgt, last_hits, take
     raid_cds = merge_cd_ticks(_forever_casts(players, casts_by, nm) if forever
                              else _raid_casts(raw, players, casts_by, nm, dur, site))
     lo, hi = HEAL_CD_LEAD
-    order = sorted(spikes, key=lambda x: x["t"])
-    nxt = {id(a): (b["t"] if b else None) for a, b in zip(order, order[1:] + [None])}
-    # Одно нажатие — одному пику: если окна соседних пиков перекрываются, нажатие достаётся ближайшему
-    near = {id(sp): [c for c in raid_cds if sp["t"] - lo <= c["t"] <= sp["t"] + 5 + hi] for sp in spikes}
-    press_owner: dict = {}
-    for sp in spikes:
-        for c in near[id(sp)]:
-            if id(c) not in press_owner or abs(c["t"] - sp["t"]) < abs(c["t"] - press_owner[id(c)]["t"]):
-                press_owner[id(c)] = sp
-    for sp in spikes:
-        # Секунда самого сильного удара внутри пика — от неё считается время нажатия в плане;
-        # не дальше начала следующего пика, иначе пик «съезжает» на соседа
-        end = int(sp["t"]) + 5 + SPIKE_GAP_S
-        if nxt[id(sp)] is not None:
-            end = max(int(sp["t"]) + 1, min(end, int(nxt[id(sp)])))
-        sp["peak_t"] = float(max(range(int(sp["t"]), end), key=lambda x: per_s.get(x, 0.0)))
-        if forever:
-            ab = sp["ability_id"]
-            sp["school"] = schools.get(ab)
-            start = int(sp["t"])
-            sp["targets"] = sorted(set().union(*(targets_by_hit.get((t, ab), set()) for t in range(start, end))))
-        cov = _uniq_cds([c for c in near[id(sp)] if press_owner.get(id(c)) is sp])
-        sp["covered_by"] = [f"{c['name']} ({c['player']})" for c in cov]
-        sp["covered_ids"] = sorted({c["id"] for c in cov})
-        sp["covered_self"] = [f"{c['name']} ({c['player']})" for c in cov if c.get("scope") == "personal" or _gd.scope(c["id"]) == "self"]
-        sp["k"] = 1 + sum(1 for o in spikes if o is not sp and o["t"] < sp["t"] and o.get("ability_id") == sp.get("ability_id"))
-        sp["time"] = _fmt_t(sp["t"])
-        sp["damage"] = round(sp["damage"])
+    if forever:
+        from .forever_damage import active_saves, buff_spans, damage_spikes, spike_coverage
+        cutoff = dur + 0.001 if kill else max(5, dur - WIPE_TAIL_S)
+        spikes = damage_spikes(last_hits, tanks, n_nt, cutoff, schools, nm, deaths)
+        buff_events = raw.get("personal_buffs")
+        spans = buff_spans(buff_events, rel, dur)
+        casts_by_save = defaultdict(list)
+        for c in raid_cds:
+            casts_by_save[c["pid"], c["id"]].append(c)
+        spike_coverage(spikes, schools, spans, players, casts_by_save, buff_events is not None)
+    else:
+        order = sorted(spikes, key=lambda x: x["t"])
+        nxt = {id(a): (b["t"] if b else None) for a, b in zip(order, order[1:] + [None])}
+        # Одно нажатие — одному пику: если окна соседних пиков перекрываются, нажатие достаётся ближайшему
+        near = {id(sp): [c for c in raid_cds if sp["t"] - lo <= c["t"] <= sp["t"] + 5 + hi] for sp in spikes}
+        press_owner: dict = {}
+        for sp in spikes:
+            for c in near[id(sp)]:
+                if id(c) not in press_owner or abs(c["t"] - sp["t"]) < abs(c["t"] - press_owner[id(c)]["t"]):
+                    press_owner[id(c)] = sp
+        for sp in spikes:
+            # Секунда самого сильного удара внутри пика — от неё считается время нажатия в плане;
+            # не дальше начала следующего пика, иначе пик «съезжает» на соседа
+            end = int(sp["t"]) + 5 + SPIKE_GAP_S
+            if nxt[id(sp)] is not None:
+                end = max(int(sp["t"]) + 1, min(end, int(nxt[id(sp)])))
+            sp["peak_t"] = float(max(range(int(sp["t"]), end), key=lambda x: per_s.get(x, 0.0)))
+            cov = _uniq_cds([c for c in near[id(sp)] if press_owner.get(id(c)) is sp])
+            sp["covered_by"] = [f"{c['name']} ({c['player']})" for c in cov]
+            sp["covered_ids"] = sorted({c["id"] for c in cov})
+            sp["covered_self"] = [f"{c['name']} ({c['player']})" for c in cov if c.get("scope") == "personal" or _gd.scope(c["id"]) == "self"]
+            sp["k"] = 1 + sum(1 for o in spikes if o is not sp and o["t"] < sp["t"] and o.get("ability_id") == sp.get("ability_id"))
+            sp["time"] = _fmt_t(sp["t"])
+            sp["damage"] = round(sp["damage"])
     # Для каждого кулдауна: на какой пик он пришёлся и сколько урона рейд получил за 10 с после нажатия
     for c in raid_cds:
-        hit = next((sp for sp in spikes if sp["t"] - lo <= c["t"] <= sp["t"] + 5 + hi), None)
-        c["on_peak"] = hit["time"] if hit else None
+        if forever:
+            c.setdefault("on_peak", None)
+        else:
+            hit = next((sp for sp in spikes if sp["t"] - lo <= c["t"] <= sp["t"] + 5 + hi), None)
+            c["on_peak"] = hit["time"] if hit else None
         c["taken_10s"] = round(sum(per_s.get(int(c["t"]) + k, 0.0) for k in range(10)))
         c["time"] = _fmt_t(c["t"])
     out["spikes"] = spikes
@@ -1185,7 +1209,12 @@ def _raid_extras(raw, players, rows, deaths, casts_by, cast_tgt, last_hits, take
             for t, ab, a in hits:
                 if i <= t < i + 5:
                     main[ab] += a
-        cds = _uniq_cds([c for c in raid_cds if i - lo <= c["t"] <= i + 5 + hi])
+        if forever:
+            hits = ((t, pid, ab) for pid, seq in last_hits.items() if pid not in tanks
+                    for t, ab, _ in seq if i <= t < i + 5)
+            cds = active_saves(hits, schools, spans, players, casts_by_save)
+        else:
+            cds = _uniq_cds([c for c in raid_cds if i - lo <= c["t"] <= i + 5 + hi])
         heavy.append({"t": float(i), "time": _fmt_t(i), "damage": round(win[i]), "share": round(win[i] / total_nt, 4),
                       "abilities": [nm(ab) for ab, _ in main.most_common(2)],
                       "ability_id": main.most_common(1)[0][0] if main else None,
@@ -1278,19 +1307,27 @@ def _raid_brief(info, summary, issues, extras, deaths, kill) -> list[str]:
                    + (f"; за 30 с после первой смерти погибло ещё {ch['followed_30s']}" if ch["followed_30s"] else ""))
     elif ch:
         out.append(f"Первая смерть: {ch['steps'][0]}")
+    forever = extras.get("site") == "forever"
     hv = extras.get("heaviest") or []
     if hv:
         h = hv[0]
         mln = f"{h['damage'] / 1e6:.1f}".replace(".", ",")
         out.append(f"Больше всего урона рейд получил в {h['time']}: «{'», «'.join(h['abilities'])}» — "
                    f"{mln} млн за 5 с"
-                   + (f"; кулдауны: {', '.join(h['cds'])}" if h["cds"] else "; рейдовых кулдаунов не было"))
-    unc = [s for s in extras.get("spikes", []) if not s["covered_by"]]
-    if extras.get("spikes"):
-        out.append(f"Пики урона по рейду: {len(extras['spikes'])}, без рейдовых кулдаунов — {len(unc)}"
+                   + (f"; кулдауны: {', '.join(h['cds'])}" if h["cds"] else "" if forever else "; рейдовых кулдаунов не было"))
+    spikes = extras.get("spikes") or []
+    unc = [s for s in spikes if s.get("coverage_known", True) and not s["covered_by"]]
+    if forever and spikes:
+        covered = sum(bool(s["covered_by"]) for s in spikes)
+        detail = f"с активным личным сейвом — {covered}" if spikes[0]["coverage_known"] else "нет данных об аурах сейвов"
+        out.append(f"Опасных эпизодов: {len(spikes)}, {detail}")
+    elif spikes:
+        out.append(f"Пики урона по рейду: {len(spikes)}, без рейдовых кулдаунов — {len(unc)}"
                    + (": " + ", ".join(f"{s['time']} «{s['ability']}»" for s in unc[:3]) if unc else ""))
     cds = extras.get("raid_cds") or []
-    if cds:
+    if cds and forever:
+        out.append(f"Личных сейвов нажато: {len(cds)}")
+    elif cds:
         off = [c for c in cds if not c["on_peak"]]
         out.append(f"Рейдовых кулдаунов нажато: {len(cds)}"
                    + (f", вне пиков урона — {len(off)}: " + ", ".join(f"{c['name']} ({c['player']}, {c['time']})" for c in off[:3])

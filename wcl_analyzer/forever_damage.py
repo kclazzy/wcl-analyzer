@@ -1,0 +1,110 @@
+"""Пики отдельных механик и подтверждённые личные сейвы WoW Forever."""
+from collections import Counter, defaultdict
+
+from .compare import _fmt_t
+from .forever_saves import BUFF_DURATIONS, BUFF_IDS, SAVES, can_assign, save_id
+
+MECHANIC_WINDOW = 5.0
+RAID_SHARE = 0.4
+RAID_DAMAGE_SHARE = 0.35
+TARGET_DAMAGE_SHARE = 0.5
+
+
+def damage_spikes(last_hits, tanks, roster_size, cutoff, schools, nm, deaths):
+    by_spell = defaultdict(list)
+    for pid, hits in last_hits.items():
+        if pid not in tanks:
+            for t, spell, amount in hits:
+                if spell > 1 and t < cutoff:
+                    by_spell[spell].append((t, pid, amount))
+    candidates = []
+    for spell, events in by_spell.items():
+        batches = []
+        for hit in sorted(events):
+            if not batches or hit[0] - batches[-1][0][0] >= MECHANIC_WINDOW:
+                batches.append([])
+            batches[-1].append(hit)
+        for hits in batches:
+            damage = Counter()
+            for _, pid, amount in hits:
+                damage[pid] += amount
+            targets = sorted(damage)
+            start, end = hits[0][0], hits[-1][0]
+            danger = sum(1 for d in deaths if not d["wipe_tail"] and d["id"] in damage
+                         and d["ability"] == nm(spell) and start <= d["t"] <= end + 0.05)
+            candidates.append({"t": start, "peak_t": start, "damage": sum(damage.values()), "ability": nm(spell),
+                               "ability_id": spell, "school": schools.get(spell), "targets": targets,
+                               "deaths": danger, "hits": hits, "target_damage": max(damage.values()),
+                               "targeted": len(targets) < RAID_SHARE * roster_size})
+    raid_floor = max((s["damage"] for s in candidates if not s["targeted"]), default=0) * RAID_DAMAGE_SHARE
+    target_floor = max((s["target_damage"] for s in candidates), default=0) * TARGET_DAMAGE_SHARE
+    return sorted((s for s in candidates if s["deaths"]
+                   or (s["target_damage"] >= target_floor if s["targeted"] else s["damage"] >= raid_floor)),
+                  key=lambda s: s["t"])
+
+
+def fetch_buffs(client, code, fid, start, end):
+    from requests import RequestException
+
+    from .api import WCLError
+    ids = ", ".join(str(i) for i in sorted(BUFF_IDS))
+    try:
+        return client.events(code, fid, start, end, "Buffs", filter_expression=f"ability.id in ({ids})")
+    except (WCLError, RequestException, TypeError):
+        return None
+
+
+def buff_spans(events, rel, dur):
+    spans = defaultdict(list)
+    active = {}
+    for ev in sorted(events or [], key=lambda e: e["timestamp"]):
+        sid = save_id(int(ev.get("abilityGameID") or 0))
+        pid = ev.get("targetID")
+        if sid not in BUFF_DURATIONS or pid is None:
+            continue
+        key = (int(pid), sid)
+        t = rel(ev)
+        typ = ev.get("type")
+        if typ in ("applybuff", "refreshbuff", "removebuff") and key in active:
+            start = active.pop(key)
+            spans[key].append((start, t, True))
+        if typ in ("applybuff", "refreshbuff"):
+            active[key] = t
+    for (pid, sid), start in active.items():
+        spans[pid, sid].append((start, min(dur, start + BUFF_DURATIONS[sid]), False))
+    by_player = defaultdict(list)
+    for (pid, sid), intervals in spans.items():
+        by_player[pid].extend((sid, start, end, closed) for start, end, closed in intervals)
+    return by_player
+
+
+def active_saves(hits, schools, spans, players, casts_by_save, peak=None):
+    """Аура должна перекрывать фактический удар по той же цели."""
+    out = {}
+    for t, pid, spell in hits:
+        event = {"school": schools.get(spell)}
+        for sid, start, end, closed in spans.get(pid, []):
+            # Щит может исчезнуть в момент поглощения удара, с той же отметкой времени.
+            if t < start or t > end or (t == end and not (closed and sid == 13033)) or not can_assign(sid, pid, event):
+                continue
+            cast = next((c for c in reversed(casts_by_save.get((pid, sid), [])) if 0 <= start - c["t"] <= 2), None)
+            if peak and cast and not cast.get("on_peak"):
+                cast["on_peak"] = peak
+            p = players[pid]
+            out[pid, sid] = {"id": sid, "pid": pid, "t": cast["t"] if cast else start,
+                             "name": cast["name"] if cast else SAVES[sid][2], "player": p["name"],
+                             "role": p["role_ru"], "source": "аура", "scope": "personal"}
+    return sorted(out.values(), key=lambda c: c["t"])
+
+
+def spike_coverage(spikes, schools, spans, players, casts_by_save, known):
+    occurrences = Counter()
+    for spike in spikes:
+        ab = spike["ability_id"]
+        occurrences[ab] += 1
+        spike.update(time=_fmt_t(spike["t"]), damage=round(spike["damage"]), k=occurrences[ab], coverage_known=known)
+        hits = [(t, pid, ab) for t, pid, _ in spike.pop("hits")]
+        spike.pop("target_damage")
+        covered = active_saves(hits, schools, spans, players, casts_by_save, spike["time"])
+        spike["covered_by"] = spike["covered_self"] = [f"{c['name']} ({c['player']})" for c in covered]
+        spike["covered_ids"] = sorted({c["id"] for c in covered})

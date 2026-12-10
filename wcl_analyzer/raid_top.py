@@ -70,6 +70,9 @@ def light_raid(client, code: str, fid: int, report: dict | None = None, difficul
            "details": got.get("details") or client.player_details(code, fid),
            "taken": got["taken"], "casts": got["casts"], "deaths": got.get("deaths") or [], "pulls": [],
            "tank_buffs": got.get("tank_buffs") or [], "light": True}
+    if site == "forever":
+        from .forever_damage import fetch_buffs
+        raw["personal_buffs"] = fetch_buffs(client, code, fid, s, e)
     return analyze_raid(raw)
 
 
@@ -148,7 +151,7 @@ def _phase_keys(spikes: list[dict]) -> dict:
 def _aggregate(kills: list[dict], by_phase: bool = False) -> dict:
     """Пики лучших киллов, сведённые по ключу: (способность, №) или, с by_phase, (способность, фаза, № в фазе)."""
     ref: dict = defaultdict(lambda: {"times": [], "peaks": [], "covered": 0, "kills": 0, "cds": Counter(),
-                                     "name": None, "damage": [], "n_cds": [], "ph": []})
+                                     "name": None, "damage": [], "n_cds": [], "ph": [], "observed": 0, "targeted": False, "school": None})
     for k in kills:
         pk = _phase_keys(k["spikes"]) if by_phase else {}
         for sp in k["spikes"]:
@@ -160,8 +163,13 @@ def _aggregate(kills: list[dict], by_phase: bool = False) -> dict:
             if sp.get("phase"):
                 r["ph"].append((sp["phase"], sp.get("phase_t") or 0.0, sp.get("peak_t", sp["t"] + 2) - sp["t"]))
             r["kills"] += 1
+            r["targeted"] |= bool(sp.get("targeted"))
+            r["school"] = sp.get("school") or r["school"]
             r["damage"].append(sp["damage"])
             r["name"] = r["name"] or sp["ability"]
+            if not sp.get("coverage_known", True):
+                continue
+            r["observed"] += 1
             if sp.get("covered_ids"):
                 r["covered"] += 1
             r["cds"].update(sp.get("covered_ids") or [])
@@ -170,6 +178,11 @@ def _aggregate(kills: list[dict], by_phase: bool = False) -> dict:
     need = max(2, MIN_SHARE * len(kills)) if len(kills) >= 3 else 1
     return {key: r for key, r in ref.items() if r["kills"] >= need}
 
+
+
+def _coverage_share(ref):
+    observed = ref.get("observed", ref["kills"])
+    return ref["covered"] / observed if observed else None
 
 def _merge(rs: list[dict]) -> dict | None:
     if not rs:
@@ -244,10 +257,10 @@ def compare_with_top(R: dict, kills: list[dict]) -> dict | None:
         matched.add(key)
         own = set(sp.get("covered_self") or [])
         rows.append({"t": sp["t"], "time": sp["time"], "mechanic": f"«{sp['ability']}» №{sp.get('k', 1)}",
-                     "my": sp.get("covered_by") or [], "_k": key,
+                     "my": sp.get("covered_by") or [], "coverage_known": sp.get("coverage_known", True), "_k": key,
                      "my_self": [x for x in sp.get("covered_by") or [] if x in own],
                      "my_raid": [x for x in sp.get("covered_by") or [] if x not in own],
-                     "top_share": (r["covered"] / r["kills"]) if r else None,
+                     "top_share": _coverage_share(r) if r else None,
                      "top_cds": [names.get(i, f"#{i}") for i, _ in r["cds"].most_common(2)] if r else [],
                      "top_time": _fmt_t(median(r["times"])) if r else None, "_r": r})
     late = []
@@ -266,7 +279,7 @@ def compare_with_top(R: dict, kills: list[dict]) -> dict | None:
             if t <= (R["info"].get("duration_s") or 0):
                 continue  # по вашим фазам это время ваш бой прошёл, и пика не было — топ здесь не указ
         late.append({"t": t, "peak_t": peak_t, "phase": ph_n, "phase_t": ph_t, "time": _fmt_t(t), "mechanic": f"«{r['name']}» №{key[1]}", "my": None,
-                     "top_share": r["covered"] / r["kills"],
+                     "top_share": _coverage_share(r), "school": r["school"], "targeted": r["targeted"],
                      "top_cds": [names.get(i, f"#{i}") for i, _ in r["cds"].most_common(2)],
                      "top_time": _fmt_t(t), "_key": key, "_k": key, "my_self": None, "my_raid": None, "after_end": True})
     rows += late
@@ -275,12 +288,13 @@ def compare_with_top(R: dict, kills: list[dict]) -> dict | None:
         row.pop("_k", None)
         _split_scope(row, r, names, X.get("site") == "forever")
 
-    my_cover = (sum(1 for s in X.get("spikes", []) if s.get("covered_by")) / len(X["spikes"])) if X.get("spikes") else None
-    tot = sum(r["kills"] for r in ref.values())
+    my_observed = [s for s in X.get("spikes", []) if s.get("coverage_known", True)]
+    my_cover = sum(bool(s.get("covered_by")) for s in my_observed) / len(my_observed) if my_observed else None
+    tot = sum(r["observed"] for r in ref.values())
     top_cover = (sum(r["covered"] for r in ref.values()) / tot) if tot else None
     plan = make_plan(X, ref, late, names, R["info"].get("phases"), ref_ph)
     marks = [{"t": median(r["times"]), "name": ", ".join(names.get(i, f"#{i}") for i, _ in r["cds"].most_common(2))}
-             for r in ref.values() if r["kills"] and r["covered"] / r["kills"] >= 0.5]
+             for r in ref.values() if (_coverage_share(r) or 0) >= 0.5]
     return {"kills": [{"guild": k["guild"], "duration": _fmt_t(k["duration"]),
                        "url": f"{k.get('site_url') or 'https://www.warcraftlogs.com'}/reports/{k['code']}#fight={k['fight']}"}
                       for k in kills],
@@ -348,6 +362,8 @@ def make_plan(X: dict, ref: dict, late: list[dict], names: dict, phases: list[di
         """Время нажатия за lead с до пика; если оно выходит раньше начала фазы пика — с начала фазы:
         в заметке время со 2-й фазы считается от её начала, и нажатие «до фазы» записать нельзя."""
         at = max(0.0, ev["t"] - lead)
+        if personal and not ev.get("after_end"):
+            return at
         st = anchor_start(ev)
         if st is not None and at < st <= ev["t"]:
             at = st
@@ -359,6 +375,8 @@ def make_plan(X: dict, ref: dict, late: list[dict], names: dict, phases: list[di
         return p["t"] if p else ev.get("phase_start")
 
     def anchor(ev, at):
+        if personal and not ev.get("after_end"):
+            return ph_n(at)
         return ev.get("phase") or ph_n(at)
     cds: dict = {}
     pool = X.get("roster_cds")
@@ -385,12 +403,14 @@ def make_plan(X: dict, ref: dict, late: list[dict], names: dict, phases: list[di
     my_pk = _phase_keys(X.get("spikes", []))
     events = [{"t": s.get("peak_t", s["t"]), "mechanic": f"«{s['ability']}» №{s.get('k', 1)}", "key": (s.get("ability_id"), s.get("k", 1)),
                "prio": s["damage"], "deaths": s.get("deaths", 0), "phase": s.get("phase"),
-               "school": s.get("school"), "targets": s.get("targets"), "pk": my_pk.get(id(s))} for s in X.get("spikes", [])]
+               "school": s.get("school"), "targeted": s.get("targeted"),
+               "targets": s.get("targets", [] if s.get("targeted") else None), "pk": my_pk.get(id(s))} for s in X.get("spikes", [])]
     top_dmg = max((e["prio"] for e in events), default=1.0)
     for r in late:
         events.append({"t": r["peak_t"], "mechanic": r["mechanic"], "key": r["_key"], "prio": top_dmg * 0.5 * (r["top_share"] or 0.5),
                        "phase": r.get("phase"), "phase_start": (r["t"] - r["phase_t"]) if r.get("phase_t") is not None else None,
-                       "after_end": True})
+                       "school": r.get("school"), "targeted": r.get("targeted"),
+                       "targets": [] if r.get("targeted") else None, "after_end": True})
     med = median([e["prio"] for e in events]) if events else 0
     assigned: dict = defaultdict(list)
     states = []
@@ -406,7 +426,9 @@ def make_plan(X: dict, ref: dict, late: list[dict], names: dict, phases: list[di
         sev = (1 + (bool(med) and ev["prio"] >= HEAVY_PEAK * med) + (bool(med) and ev["prio"] >= DANGER_PEAK * med)
                + (ev.get("deaths", 0) > 0))  # в этот пик в вашем бою кто-то умер
         top_need = int(round(median(r["n_cds"]))) if r and r.get("n_cds") else 0
-        need = max(1, min(MAX_PER_PEAK, max(sev, top_need), len({c["player"] for c in cds.values()})))
+        eligible = {pid if personal else c["player"] for (pid, sid), c in cds.items()
+                    if not personal or can_assign(sid, pid, ev)}
+        need = max(1, min(MAX_PER_PEAK, max(sev, top_need), len(eligible)))
         states.append({"ev": ev, "r": r, "pref": pref, "top_need": top_need, "need": need, "picks": [], "players": set(),
                        "how": how})
 
@@ -505,7 +527,7 @@ def make_plan(X: dict, ref: dict, late: list[dict], names: dict, phases: list[di
         picks = sorted(st["picks"], key=lambda p: p[1])
         t0 = picks[0][1] if picks else max(0.0, ev["t"] - PRESS_LEAD_S)
         # фаза: из вашего боя; пики, до которых вы не дошли, — из лучших киллов
-        n = ev.get("phase") or ph_n(t0)
+        n = anchor(ev, t0)
         pinfo = next((p for p in phases if p["n"] == n), None)
         start = pinfo["t"] if pinfo else ev.get("phase_start")
         if n and start is None and n == 1:
@@ -531,6 +553,8 @@ def make_plan(X: dict, ref: dict, late: list[dict], names: dict, phases: list[di
                          for k, at in picks]}
         mech_id = (ev.get("key") or (None,))[0]
         if personal:
+            if ev.get("targeted") and not ev.get("targets"):
+                row["unknown_targets"] = True
             if mech_id and mech_id > 1:
                 row["mechanic_url"] = page_url(mech_id, "forever")
             for pick in row["picks"]:
@@ -544,8 +568,10 @@ def make_plan(X: dict, ref: dict, late: list[dict], names: dict, phases: list[di
                 groups.setdefault(int(round(at)), (at, []))[1].append(d)
             out = []
             for _sec, (at, ds) in sorted(groups.items()):
-                r_ = max(0.0, at - start) if start is not None else None
-                out.append((at, mrt_line(at, ev["mechanic"], ds, n if (n or 0) > 1 else None, r_, mech_id=mech_id)))
+                phase = anchor(ev, at)
+                phase_start = start if phase == n else next((p["t"] for p in phases if p["n"] == phase), None)
+                r_ = max(0.0, at - phase_start) if phase_start is not None else None
+                out.append((at, mrt_line(at, ev["mechanic"], ds, phase if (phase or 0) > 1 else None, r_, mech_id=mech_id)))
             return out
         row["mrt_lines"] = lines(picks, row["picks"])
         row["mrt"] = "\n".join(x[1] for x in row["mrt_lines"])
@@ -671,11 +697,11 @@ def brief_lines(vs: dict | None) -> list[str]:
     out = []
     if vs["top_cover"] is not None and vs["my_cover"] is not None:
         if vs.get("site") == "forever":
-            out.append(f"Личные сейвы рядом с пиками урона: у топа {vs['top_cover']:.0%}, у вашего рейда {vs['my_cover']:.0%}")
+            out.append(f"Пики с подтверждёнными личными сейвами: у топа {vs['top_cover']:.0%}, у вашего рейда {vs['my_cover']:.0%}")
         else:
             out.append(f"Лучшие киллы ({_n(vs['n'], 'килл', 'килла', 'киллов')}) закрывают рейдовыми кулдаунами "
                        f"{vs['top_cover']:.0%} пиков урона, ваш рейд — {vs['my_cover']:.0%}")
-    gaps = [r for r in vs["rows"] if r["my"] is not None and not r["my"] and (r["top_share"] or 0) >= 0.5]
+    gaps = [r for r in vs["rows"] if r.get("coverage_known", True) and r["my"] is not None and not r["my"] and (r["top_share"] or 0) >= 0.5]
     if gaps:
         g = gaps[0]
         out.append(f"{g['time']} {g['mechanic']}: у вас без кулдауна, у топа — "

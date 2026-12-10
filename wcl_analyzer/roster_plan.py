@@ -206,6 +206,8 @@ def plan_events(R: dict) -> list[dict]:
     момент не совпадает с пиком механики, он становится отдельным пиком плана)."""
     X, phases = R["extras"], R["info"].get("phases") or []
     spikes = [dict(s) for s in X.get("spikes") or []]
+    if X.get("site") == "forever":
+        return spikes
     count: dict = {}
     for s in spikes:
         count[s.get("ability_id")] = max(count.get(s.get("ability_id"), 0), int(s.get("k", 1)))

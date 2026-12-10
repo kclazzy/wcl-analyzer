@@ -14,7 +14,7 @@ from wcl_analyzer.api import ForeverOptInError, WCLClient, WCLError
 
 from wcl_analyzer.excel_raid import write_raid_workbook
 from wcl_analyzer.raid import run_raid
-from wcl_analyzer.raid_demo import DEMO_URL, PID, FakeRaidClient
+from wcl_analyzer.raid_demo import BOSS, DEMO_URL, PID, ROSTER, SHARDS, WAVE, FakeRaidClient
 from wcl_analyzer.raid_saves import run_raid_saves
 from wcl_analyzer.raid_top import light_raid, make_plan, mrt_note
 from wcl_analyzer.roster_plan import roster_cooldowns
@@ -24,7 +24,10 @@ class ForeverClient(FakeRaidClient):
     site = "forever"
 
     def events(self, *args, **kwargs):
-        events = super().events(*args, **kwargs)
+        if args[4] == "Buffs" and kwargs.get("filter_expression"):
+            events = self._gen(args[1], args[0]).get("personal_buffs", [])
+        else:
+            events = super().events(*args, **kwargs)
         expr = kwargs.get("filter_expression") or ""
         ids = re.search(r"ability.id in \((.*)\)", expr)
         if ids:
@@ -170,6 +173,71 @@ def test_forever_wowhead_links():
         assert wowhead.lookup([11958], save=False)[11958]["name"] == "Retail"
 
 
+def test_personal_timing_and_buffs():
+    client = ForeverClient()
+    client._no_batch = True
+    fight = client.fights[-1]
+    pid = PID["Игрок"]
+    players = [PID[name] for name, _, _, role in ROSTER if role != "tank"]
+    events = client._gen(fight["id"])
+
+    def event(t, typ, spell, source, target, **fields):
+        return {"timestamp": fight["startTime"] + 1000 * t, "type": typ, "abilityGameID": spell,
+                "sourceID": source, "targetID": target, **fields}
+
+    events["taken"] = [event(100, "damage", WAVE, BOSS, p, amount=1000) for p in players]
+    events["taken"].append(event(106, "damage", SHARDS, BOSS, pid, amount=21000))
+    events["deaths"] = []
+    events["casts"] = [event(98, "cast", 11958, pid, pid), event(104, "cast", 13033, pid, pid)]
+    events["personal_buffs"] = [
+        event(98, "applybuff", 11958, pid, pid), event(99, "removebuff", 11958, pid, pid),
+        event(104, "applybuff", 13033, pid, pid), event(106, "removebuff", 13033, pid, pid),
+    ]
+
+    result = run_raid(client, DEMO_URL, log=lambda *_: None, talent_data=[], compare_top=False)["extras"]
+    by_spell = {s["ability_id"]: s for s in result["spikes"]}
+    assert by_spell[WAVE]["peak_t"] == 100
+    assert by_spell[WAVE]["covered_ids"] == []
+    assert by_spell[SHARDS]["peak_t"] == 106 and by_spell[SHARDS]["targets"] == [pid]
+    assert by_spell[SHARDS]["covered_ids"] == [13033]
+    for row in result["plan"]:
+        impact = 100 if "Ледяная волна" in row["mechanic"] else 106
+        assert row["t"] < impact
+
+    # Оставляем только опасный удар по одному игроку.
+    events["taken"] = events["taken"][-1:]
+    result = run_raid(client, DEMO_URL, log=lambda *_: None, talent_data=[], compare_top=False)["extras"]
+    assert result["spikes"][0]["targets"] == [pid] and result["plan"][0]["picks"]
+
+
+    # Без событий баффов каст сохранится в истории, а покрытие не подтверждается.
+    events["personal_buffs"] = []
+    result = run_raid(client, DEMO_URL, log=lambda *_: None, talent_data=[], compare_top=False)["extras"]
+    assert result["spikes"][0]["covered_ids"] == []
+    assert any(c["id"] == 13033 and c["on_peak"] is None for c in result["raid_cds"])
+
+
+def test_regular_flask_ids():
+    client = ForeverClient()
+    events = client._gen(client.fights[-1]["id"])
+    by_player = {e["sourceID"]: e for e in events["combatant"]}
+    by_player[PID["Игрок"]]["auras"] = [{"ability": 17628}]
+    by_player[PID["Брам"]]["auras"] = [{"name": "Очищенная мудрость"}]
+    result = run_raid(client, DEMO_URL, log=lambda *_: None, talent_data=[], compare_top=False)["extras"]["consumables"]
+    assert "Игрок" not in result["no_flask"] and "Брам" not in result["no_flask"], result
+    assert not result["resist_flask"], result
+    assert any("Игрок" in row["players"] and row["url"].endswith("item=13512") for row in result["other_flasks"])
+    assert any("Брам" in row["players"] and row["url"].endswith("item=13511") for row in result["other_flasks"])
+
+
+def test_save_before_phase_transition():
+    phases = [{"n": 1, "t": 0.0, "name": "Первая"}, {"n": 2, "t": 30.0, "name": "Вторая"}]
+    peak = {"t": 30.0, "phase": 2, "damage": 1000, "ability": "Удар в начале фазы"}
+    cd = {"pid": 2, "id": 11958, "player": "Маг", "name": "Ледяная глыба", "cd": 300}
+    plan = make_plan({"site": "forever", "roster_cds": [cd], "spikes": [peak]}, {}, [], {}, phases)
+    assert plan[0]["t"] < 30 and "{time:0:25}" in plan[0]["mrt"], plan
+
+
 if __name__ == "__main__":
     test_forever_saves()
     test_identical_personal_saves()
@@ -178,4 +246,7 @@ if __name__ == "__main__":
     test_reset_and_missing_auras()
     test_api_opt_in()
     test_forever_wowhead_links()
+    test_personal_timing_and_buffs()
+    test_regular_flask_ids()
+    test_save_before_phase_transition()
     print("OK WoW Forever: личные сейвы, настой на пулле, MRT, Excel и несколько игроков одного класса")

@@ -22,6 +22,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 TOOLTIP = "https://nether.wowhead.com/tooltip/spell/{id}?dataEnv=1&locale=7"
 PAGE = "https://www.wowhead.com/ru/spell={id}"
+FOREVER_PAGE = "https://www.wowhead.com/forever/ru/{kind}={id}"
+FOREVER_TOOLTIP = "https://nether.wowhead.com/forever/tooltip/spell/{id}?locale=7"
 UA = "WCL-Analyzer (+https://github.com/kclazzy/wcl-analyzer)"
 MAX_DESC = 280
 VERSION = 2   # способ обработки описаний; поменялся — сборщик гайдов перекачивает описания заново
@@ -31,8 +33,14 @@ _MEM: dict = {}
 _LOCK = threading.Lock()
 
 
-def page_url(spell_id) -> str:
+def page_url(spell_id, site: str = "www") -> str:
+    if site == "forever":
+        return FOREVER_PAGE.format(kind="spell", id=int(spell_id))
     return PAGE.format(id=int(spell_id))
+
+
+def forever_item_url(item_id: int) -> str:
+    return FOREVER_PAGE.format(kind="item", id=item_id)
 
 
 def _text(fragment: str) -> str:
@@ -97,10 +105,11 @@ def _get_json(url: str, timeout: float):
         return json.loads(r.read().decode("utf-8", "replace"))
 
 
-def fetch(spell_id, timeout: float = 8) -> dict | None:
+def fetch(spell_id, timeout: float = 8, site: str = "www") -> dict | None:
     """Подсказка с Wowhead (без кэша). None — не нашлось или нет связи."""
     try:
-        return parse_tooltip(_get_json(TOOLTIP.format(id=int(spell_id)), timeout))
+        template = FOREVER_TOOLTIP if site == "forever" else TOOLTIP
+        return parse_tooltip(_get_json(template.format(id=int(spell_id)), timeout))
     except Exception:  # noqa: BLE001 — описание необязательно
         return None
 
@@ -127,33 +136,35 @@ MISS_TTL_S = 600      # не нашлось или нет связи — не с
 _MISS: dict = {}
 
 
-def lookup(spell_ids, save: bool | None = None, limit: int = 15, timeout: float = 8) -> dict:
+def lookup(spell_ids, save: bool | None = None, limit: int = 15, timeout: float = 8, site: str = "www") -> dict:
     """{id: {name, desc}} для способностей, которых нет в гайдах. Уже известные — из памяти и файла,
     остальные (не больше limit) — параллельными запросами к Wowhead. save=False — ничего не пишем на диск."""
     save = SAVE["enabled"] if save is None else save
     now = time.time()
-    ids = [int(i) for i in dict.fromkeys(spell_ids) if i and 0 < int(i) < 2_000_000
-           and now - _MISS.get(int(i), -1e9) > MISS_TTL_S]
+    prefix = "forever:" if site == "forever" else ""
+    keys = {int(i): f"{prefix}{int(i)}" for i in spell_ids if i and 0 < int(i) < 2_000_000}
+    ids = [i for i, key in keys.items() if now - _MISS.get(key, -1e9) > MISS_TTL_S]
     with _LOCK:
         if save and not _MEM.get("_disk"):
             _MEM.update(_load_disk())
             _MEM["_disk"] = True
-        out = {i: _MEM[str(i)] for i in ids if str(i) in _MEM}
+        out = {i: _MEM[keys[i]] for i in ids if keys[i] in _MEM}
     todo = [i for i in ids if i not in out][:limit]
     if todo:
+        options = {"site": site} if prefix else {}
         with ThreadPoolExecutor(max_workers=min(6, len(todo))) as ex:
-            for i, info in zip(todo, ex.map(lambda x: fetch(x, timeout), todo)):
+            for i, info in zip(todo, ex.map(lambda x: fetch(x, timeout, **options), todo)):
                 if info:
                     out[i] = info
                 else:
-                    _MISS[i] = now
+                    _MISS[keys[i]] = now
         if len(_MISS) > MEM_MAX:
             for k in sorted(_MISS, key=_MISS.get)[: len(_MISS) - MEM_MAX]:
                 _MISS.pop(k, None)
         with _LOCK:
             for i in todo:
                 if i in out:
-                    _MEM[str(i)] = out[i]
+                    _MEM[keys[i]] = out[i]
             extra = [k for k in _MEM if k != "_disk"][: max(0, len(_MEM) - 1 - MEM_MAX)]
             for k in extra:   # самые старые записи — первыми (словарь хранит порядок добавления)
                 _MEM.pop(k, None)

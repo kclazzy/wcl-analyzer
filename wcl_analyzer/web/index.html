@@ -1536,7 +1536,7 @@ function guideDesc(text, info){
     if (!g || !(g.desc || g.todo || g.type || g.id)) return "";
     const ru = g.name_ru && g.name_ru !== n ? g.name_ru : "", en = g.name_en && g.name_en !== n && g.name_en !== ru ? g.name_en : "";
     const src = [g.desc ? "описание — Wowhead" : "", (g.todo || g.type) ? "совет — Mythic Trap" : ""].filter(Boolean).join(", ");
-    return `<div class="gdesc" data-k="${esc(n)}" ${!g.desc && g.id ? `data-sid="${esc(g.id)}"` : ""} hidden>
+    return `<div class="gdesc" data-k="${esc(n)}" ${!g.desc && g.id ? `data-sid="${esc(g.id)}" data-site="${esc(g.site || "")}"` : ""} hidden>
       <div class="gh"><b>${esc(ru || n)}</b>${ru ? `<span class="en">${esc(n)}</span>` : en ? `<span class="en">${esc(en)}</span>` : ""}${g.type ? `<span class="gt">${esc(g.type)}</span>` : ""}</div>
       ${g.desc ? `<p>${esc(g.desc)}</p>` : g.id ? `<p class="gload">Загружаю описание…</p>` : ""}
       ${g.todo ? `<p><b>Что делать:</b> ${esc(g.todo)}</p>` : ""}
@@ -1555,7 +1555,7 @@ document.addEventListener("click", e => {
   if (!d.hidden && d.dataset.sid && !d.dataset.loaded) {   // описания не было в разборе — берём с Wowhead сейчас
     d.dataset.loaded = "1";
     const p = d.querySelector(".gload");
-    api("/api/spell", {id: +d.dataset.sid}, 30)
+    api("/api/spell", {id: +d.dataset.sid, site: d.dataset.site}, 30)
       .then(r => { if (p) p.textContent = r.desc || "Описание с Wowhead не получено: нет связи или у способности нет описания. Откройте её по ссылке ниже."; })
       .catch(() => { if (p) p.textContent = "Описание не загрузилось — нет связи с Wowhead. Откройте способность по ссылке."; d.dataset.loaded = ""; });
   }
@@ -1785,22 +1785,25 @@ function planTable(plan, title, phases, mrtElsewhere){
     Кулдаун, который жмётся в разных фазах, планируется с запасом 10 с на смещение фазы.</p>` : "";
   return ph + planRows(plan) + (mrtElsewhere || mrtBlock(plan, title, {label: "Скопировать для MRT", hint: "Одна заметка с кулдаунами по времени."}));
 }
+function spellLink(label, url){
+  return url ? `<a href="${esc(url)}" target="_blank" rel="noopener">${esc(label)}</a>` : esc(label);
+}
 function planRows(plan){
   return table(["Нажать в","Пик","Кулдауны и кто"], plan.map(r=>{
     const picks = r.picks || (r.cd ? [{cd:r.cd, player:r.player, like_top:r.like_top}] : []);
     const phc = r.phase && r.phase_time != null && (r.phase > 1 || r.intermission)
       ? `<div style="font-size:13.5px;color:var(--muted);white-space:nowrap">${esc(r.phase_name||"Фаза "+r.phase)} +${esc(r.phase_time)}</div>`
         + (r.intermission ? '<span class="tag MEDIUM">переход</span>' : "") : "";
-    return [r.time + phc + (r.after_end ? '<div><span class="tag MEDIUM">по топу</span></div>' : ""), esc(r.mechanic) + (r.heavy ? ` <span class="tag LOW">опасный: ${r.need} ${plural(r.need,"сейв","сейва","сейвов")}</span>` : "")
+    return [r.time + phc + (r.after_end ? '<div><span class="tag MEDIUM">по топу</span></div>' : ""), spellLink(r.mechanic, r.mechanic_url) + (r.heavy ? ` <span class="tag LOW">опасный: ${r.need} ${plural(r.need,"сейв","сейва","сейвов")}</span>` : "")
         + (r.top_n || r.deaths || r.beyond_top || r.after_end ? `<div style="font-size:13.5px;color:var(--muted)">${[r.after_end ? "ваш бой сюда не дошёл — время у лучших киллов, в заметку MRT не входит" : "", r.top_n ? `топ жмёт: ${r.top_n}` : "", r.deaths ? `смертей в этот пик: ${r.deaths}` : "",
             r.beyond_top ? (r.by_template ? "у лучших киллов этого повторения нет — бой у них короче; сейвы по образцу этой способности у топа" : "у лучших киллов этого пика нет — бой у них короче; сейвы по тяжести пика") : ""].filter(Boolean).join(", ")}</div>` : ""),
-      (picks.length ? picks.map(p=>`<div><b>${esc(p.cd)}</b> — ${esc(p.player)}${p.like_top?' <span class="tag HIGH">как у топа</span>':""}${p.extra?' <span class="tag none" title="Кулдаун свободен и иначе простоял бы весь бой">доп.</span>':""}`
+      (picks.length ? picks.map(p=>`<div><b>${spellLink(p.cd, p.url)}</b> — ${esc(p.player)}${p.like_top?' <span class="tag HIGH">как у топа</span>':""}${p.extra?' <span class="tag none" title="Кулдаун свободен и иначе простоял бы весь бой">доп.</span>':""}`
           + (p.cooldown ? `<span style="color:var(--muted);font-size:13.5px"> · откат ${esc(p.cooldown)}, снова готов в ${esc(p.ready)}</span>` : "") + "</div>").join("")
         : '<span class="worse">нет свободного кулдауна</span>')
       + (!picks.some(p=>p.like_top) && r.top ? `<div style="font-size:13.5px;color:var(--muted)">у топа здесь: ${esc(r.top)}</div>` : "")
       + ((r.heal_picks||[]).length ? r.heal_picks.map(p => `<div style="margin-top:3px"><span class="tag k-trinket">лекарь</span> <b>${esc(p.cd)}</b> — ${esc(p.player)}`
           + `<span style="color:var(--muted);font-size:13.5px"> · нажать в ${esc(p.at)}, откат ${esc(p.cooldown)}</span></div>`).join("") : "")
-      + ((r.spare||[]).length ? `<div style="font-size:13.5px;color:var(--muted);margin-top:3px">Запасные, откатаны к этому моменту: ${r.spare.map(x=>`${esc(x.cd)} — ${esc(x.player)}`).join("; ")}</div>` : "")];
+      + ((r.spare||[]).length ? `<div style="font-size:13.5px;color:var(--muted);margin-top:3px">Запасные, откатаны к этому моменту: ${r.spare.map(x=>`${spellLink(x.cd, x.url)} — ${esc(x.player)}`).join("; ")}</div>` : "")];
   }), {cls: "plan"});
 }
 
@@ -2340,7 +2343,7 @@ function renderRaid(R){
             table(["Чего не было","Игроки"], [["Настой", cell(c.no_flask, X.site === "forever" ? "у всех проверенных есть" : "у всех есть")], ["Еда", cell(c.no_food, "у всех есть")],
               ...(X.site === "forever" ? [] : [["Руна", cell(c.no_rune, "у всех есть")]]), ["Боевое зелье", cell(c.no_potion, "все использовали")]])
             + (X.site === "forever" ? table(["Расходник на пулле", "Игроки"],
-              [["Настой сопротивления", cell(c.resist_flask, "нет у проверенных игроков")],
+              [[spellLink("Настой сопротивления", c.resist_flask_url), cell(c.resist_flask, "нет у проверенных игроков")],
                ...(c.unknown_auras?.length ? [["Нет данных об аурах", esc(c.unknown_auras.join(", "))]] : [])]) : ""));
         })() : ""}
     </div>

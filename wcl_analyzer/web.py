@@ -1682,10 +1682,12 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("Нет номера способности") from None
                 if not 0 < sid < 2_000_000:
                     raise ValueError("Нет такой способности")
+                site = "forever" if body.get("site") == "forever" else "www"
+                options = {"site": site} if site == "forever" else {}
                 if SERVER["public"] and not _spell_rate_ok(self.client_address[0]):
-                    return self._json({"name": None, "desc": None, "url": wowhead.page_url(sid)})
-                w = wowhead.lookup([sid], limit=1, timeout=5).get(sid) or {}
-                return self._json({"name": w.get("name"), "desc": w.get("desc"), "url": wowhead.page_url(sid)})
+                    return self._json({"name": None, "desc": None, "url": wowhead.page_url(sid, site)})
+                w = wowhead.lookup([sid], limit=1, timeout=5, **options).get(sid) or {}
+                return self._json({"name": w.get("name"), "desc": w.get("desc"), "url": wowhead.page_url(sid, site)})
             if path == "/api/inspect":
                 from .collect import inspect_report
                 from .config import site_of_url

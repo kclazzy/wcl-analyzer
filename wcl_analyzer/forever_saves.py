@@ -36,7 +36,8 @@ CAST_ALIASES = {
 }
 CAST_IDS = frozenset(SAVES.keys() | CAST_ALIASES.keys())
 
-RESIST_FLASK = 17629  # Flask of Chromatic Resistance (предмет 13513)
+RESIST_FLASK = 17629  # аура Flask of Chromatic Resistance
+RESIST_FLASK_ITEM = 13513
 _FLASK_NAMES = {"chromatic resistance", "flask of chromatic resistance",
                 "всецветное сопротивление", "настой всецветного сопротивления"}
 

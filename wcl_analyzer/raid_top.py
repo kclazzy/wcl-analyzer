@@ -328,6 +328,7 @@ def make_plan(X: dict, ref: dict, late: list[dict], names: dict, phases: list[di
     phases = phases or []
     personal = X.get("site") == "forever"
     from .forever_saves import SAVES, can_assign
+    from .wowhead import page_url
 
     def ph_n(t: float) -> int | None:
         cur = None
@@ -529,6 +530,11 @@ def make_plan(X: dict, ref: dict, late: list[dict], names: dict, phases: list[di
                           "id": cds[k]["id"], "cls": cds[k].get("cls") or game_data.class_of(cds[k]["id"])}
                          for k, at in picks]}
         mech_id = (ev.get("key") or (None,))[0]
+        if personal:
+            if mech_id and mech_id > 1:
+                row["mechanic_url"] = page_url(mech_id, "forever")
+            for pick in row["picks"]:
+                pick["url"] = page_url(pick["id"], "forever")
 
         def lines(pairs, dicts):
             """Строки заметки: у каждого нажатия — своё время; кулдауны с одним временем — одной строкой.
@@ -574,7 +580,10 @@ def make_plan(X: dict, ref: dict, late: list[dict], names: dict, phases: list[di
             if key in seen:
                 continue
             seen.add(key)
-            out.append({"cd": cds[k]["name"], "player": cds[k]["player"], "cooldown": _fmt_t(cds[k]["cd"])})
+            spare_pick = {"cd": cds[k]["name"], "player": cds[k]["player"], "cooldown": _fmt_t(cds[k]["cd"])}
+            if personal:
+                spare_pick["url"] = page_url(cds[k]["id"], "forever")
+            out.append(spare_pick)
             if len(out) >= MAX_SPARE:
                 break
         row["spare"] = out

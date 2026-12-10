@@ -50,14 +50,17 @@ def test_forever_saves():
     extras = result["extras"]
     assert {c["id"] for c in extras["raid_cds"]} == {871, 12975, 11958}, extras["raid_cds"]
     assert extras["consumables"]["resist_flask"] == ["Брам", "Игрок"]
+    assert extras["consumables"]["resist_flask_url"] == "https://www.wowhead.com/forever/ru/item=13513"
     assert "Игрок" not in extras["consumables"]["no_flask"]
     assert "{spell:11958}" in mrt_note(extras["plan"])
     code = result["info"]["code"]
     with tempfile.TemporaryDirectory() as directory:
         path = write_raid_workbook(result, Path(directory) / "forever.xlsx")
         with path.open("rb") as file:
-            sheet = load_workbook(file, read_only=True)["Против топа"]
+            sheet = load_workbook(file)["Против топа"]
             values = [cell for row in sheet.values for cell in row if isinstance(cell, str)]
+            targets = [cell.hyperlink.target for row in sheet.iter_rows() for cell in row if cell.hyperlink]
+        assert any(url.startswith("https://www.wowhead.com/forever/ru/spell=") for url in targets)
         assert "Настой сопротивления на пулле" in values and "Брам, Игрок" in values
         assert any("{spell:11958}" in cell for cell in values)
 
@@ -137,6 +140,36 @@ def test_api_opt_in():
             raise AssertionError("Обычный HTTP 401 должен остаться ошибкой API")
 
 
+def test_forever_wowhead_links():
+    from wcl_analyzer import wowhead
+    from wcl_analyzer.discord import ability_links
+    from wcl_analyzer.raid import guide_info_for
+
+    names = {1305959: "Venomous Surge"}
+    mech = "https://www.wowhead.com/forever/ru/spell=1305959"
+    save = "https://www.wowhead.com/forever/ru/spell=11958"
+    with patch("wcl_analyzer.guides.find", side_effect=AssertionError("WoW Forever должен использовать Wowhead")):
+        guide = guide_info_for(set(names.values()), names, {}, online=False, site="forever")
+    assert guide["Venomous Surge"]["url"] == mech
+    report = {"extras": {"site": "forever"}, "brief": ["«Venomous Surge»"]}
+    assert ability_links(report, {"abilities": [{"name": "Venomous Surge", "gameID": 1305959}]}) == {"Venomous Surge": mech}
+
+    peak = {"t": 30, "damage": 1000, "ability": "Venomous Surge", "ability_id": 1305959}
+    cd = {"pid": 2, "player": "Маг", "id": 11958, "name": "Ледяная глыба", "cd": 300}
+    row = make_plan({"site": "forever", "roster_cds": [cd], "spikes": [peak]}, {}, [], {})[0]
+    assert row["mechanic_url"] == mech and row["picks"][0]["url"] == save
+    assert "{spell:11958}" in row["mrt"]
+
+    with patch.object(wowhead, "_get_json", return_value={"name": "Ледяная глыба"}) as get_json:
+        assert wowhead.fetch(11958, site="forever")["name"] == "Ледяная глыба"
+        assert "/forever/tooltip/spell/11958?locale=7" in get_json.call_args.args[0]
+    with patch.dict(wowhead._MEM, {"11958": {"name": "Retail", "desc": "Retail"}}, clear=True), \
+         patch.dict(wowhead._MISS, clear=True), \
+         patch.object(wowhead, "fetch", return_value={"name": "Forever", "desc": "Forever"}):
+        assert wowhead.lookup([11958], save=False, site="forever")[11958]["name"] == "Forever"
+        assert wowhead.lookup([11958], save=False)[11958]["name"] == "Retail"
+
+
 if __name__ == "__main__":
     test_forever_saves()
     test_identical_personal_saves()
@@ -144,4 +177,5 @@ if __name__ == "__main__":
     test_roster_talents()
     test_reset_and_missing_auras()
     test_api_opt_in()
+    test_forever_wowhead_links()
     print("OK WoW Forever: личные сейвы, настой на пулле, MRT, Excel и несколько игроков одного класса")

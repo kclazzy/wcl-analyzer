@@ -391,7 +391,7 @@ def phase_at(phases: list[dict], t: float) -> dict | None:
     return cur
 
 
-def guide_info_for(quoted: set, names: dict, f: dict, online: bool = True) -> dict:
+def guide_info_for(quoted: set, names: dict, f: dict, online: bool = True, site: str = "www") -> dict:
     """{название из текста: {url, src: "mt"|"wowhead", video, name_ru, desc, type, todo}}.
     Сначала гайд Mythic Trap (хранится в программе), иначе — страница способности на русском Wowhead
     и её описание оттуда (online=False — без запросов, только ссылка)."""
@@ -402,6 +402,10 @@ def guide_info_for(quoted: set, names: dict, f: dict, online: bool = True) -> di
             by_name[n].append(sid)
     out, missing = {}, {}
     for n in quoted:
+        if site == "forever":
+            if by_name.get(n):
+                missing[n] = by_name[n][0]
+            continue
         g = next((x for x in (guide_find(sid, None, f.get("difficulty"), f.get("name")) for sid in by_name.get(n, [])) if x), None) \
             or guide_find(None, n, f.get("difficulty"), f.get("name"))
         if g:
@@ -410,10 +414,11 @@ def guide_info_for(quoted: set, names: dict, f: dict, online: bool = True) -> di
             missing[n] = by_name[n][0]
     if missing:
         from . import wowhead
-        wh = wowhead.lookup(missing.values()) if online else {}
+        options = {"site": site} if site == "forever" else {}
+        wh = wowhead.lookup(missing.values(), **options) if online else {}
         for n, sid in missing.items():
             w = wh.get(int(sid)) or {}
-            out[n] = {k: v for k, v in {"url": wowhead.page_url(sid), "src": "wowhead", "id": sid,
+            out[n] = {k: v for k, v in {"url": wowhead.page_url(sid, site), "src": "wowhead", "id": sid, "site": options.get("site"),
                                         "name_ru": w.get("name"), "desc": w.get("desc")}.items() if v}
     return out
 
@@ -715,7 +720,7 @@ def analyze_raid(raw: dict, avoidable: set | None = None) -> dict:
     # с роликом и кратким описанием. Нет на Mythic Trap — ссылка и описание с Wowhead (на русском).
     try:   # бои лучших киллов (raw["light"]) — только для сравнения: описания механик им не нужны
         guide_info = {} if raw.get("light") else guide_info_for(
-            {m for i in issues for m in re.findall(r"«([^»]+)»", i["text"])}, names, f, online=not code.startswith("DEMO"))
+            {m for i in issues for m in re.findall(r"«([^»]+)»", i["text"])}, names, f, online=not code.startswith("DEMO"), site=raw.get("site", "www"))
     except Exception:  # noqa: BLE001 — ссылки на гайды необязательны
         guide_info = {}
     guide_links = {n: g["url"] for n, g in guide_info.items()}
@@ -1030,7 +1035,8 @@ def _raid_extras(raw, players, rows, deaths, casts_by, cast_tgt, last_hits, take
     out: dict = {"site": site}
 
     # 1. Расходники на пулле (ауры из CombatantInfo)
-    from .forever_saves import resist_flask
+    from .forever_saves import RESIST_FLASK_ITEM, resist_flask
+    from .wowhead import forever_item_url
     from .raid_tank import _school
 
     cons = {}
@@ -1064,6 +1070,7 @@ def _raid_extras(raw, players, rows, deaths, casts_by, cast_tgt, last_hits, take
     if forever:
         if out["consumables"] is None:
             out["consumables"] = dict.fromkeys(("checked", "no_flask", "no_food", "no_rune", "resist_flask"))
+        out["consumables"]["resist_flask_url"] = forever_item_url(RESIST_FLASK_ITEM)
         out["consumables"]["unknown_auras"] = sorted(p["name"] for pid, p in players.items() if pid not in cons)
     schools = _school(raw) if forever else {}
 

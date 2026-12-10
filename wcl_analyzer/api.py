@@ -25,6 +25,10 @@ class WCLError(RuntimeError):
     pass
 
 
+class ForeverOptInError(WCLError):
+    """Ключу требуется согласие владельца на новые лимиты WoW Forever."""
+
+
 class RateLimitError(WCLError):
     """Кончился часовой лимит запросов Warcraft Logs (в тексте всегда есть слово «лимит»)."""
 
@@ -394,7 +398,7 @@ class WCLClient:
                 raise WCLError(f"Warcraft Logs пока не открыл API для версии «{SITES.get(self.site, self.site)}» "
                                f"({self.api_url}). Попробуйте позже.")
             if r.status_code != 200:
-                raise WCLError(f"WCL API вернул {r.status_code}: {r.text[:300]}")
+                raise self._http_error(r)
             body = r.json()
             if body.get("errors"):
                 msg = "; ".join(e.get("message", "") for e in body["errors"])
@@ -404,6 +408,14 @@ class WCLClient:
                 self.cache.put(key, query, variables, data)
             return data
         raise WCLError("WCL API не ответил после нескольких попыток")
+
+    def _http_error(self, response) -> WCLError:
+        detail = response.text
+        if self.site == "forever" and response.status_code == 401 and "opted into the new api rate limits" in detail.casefold():
+            return ForeverOptInError(
+                "Включите новые лимиты API для своего ключа в профиле Warcraft Logs "
+                "https://forever.warcraftlogs.com/profile и снова выберите WoW Forever.")
+        return WCLError(f"WCL API вернул {response.status_code}: {detail[:300]}")
 
     def _post(self, query: str, variables: dict):
         r = self.session.post(
@@ -450,7 +462,7 @@ class WCLClient:
         r = self.session.post(self.api_url, json={"query": q}, headers={"Authorization": f"Bearer {self.token()}"},
                               timeout=30)
         if r.status_code != 200:
-            raise WCLError(f"WCL API вернул {r.status_code}")
+            raise self._http_error(r)
         body = r.json()
         if body.get("errors") or not body.get("data"):
             raise WCLError("Нет данных о лимите")

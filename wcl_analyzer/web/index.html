@@ -615,7 +615,22 @@ async function api(path, body, timeoutS = 120, slowMsg){
   if (!r.ok) { const e = new Error(data.error || "Ошибка"); e.needKey = data.need_key; throw e; }
   return data;
 }
-function showErr(msg){ const e=$("#err"); e.textContent=msg; e.hidden=!msg; if (msg) $("#okmsg").hidden = true; }
+const FOREVER_PROFILE = "https://forever.warcraftlogs.com/profile";
+function showErr(msg){
+  const e = $("#err");
+  e.textContent = msg;
+  if (typeof msg === "string" && msg.includes(FOREVER_PROFILE)) {
+    const [before, after] = msg.split(FOREVER_PROFILE, 2);
+    const link = document.createElement("a");
+    link.href = FOREVER_PROFILE;
+    link.textContent = "Открыть профиль Warcraft Logs";
+    link.target = "_blank";
+    link.rel = "noopener";
+    e.replaceChildren(before, link, after);
+  }
+  e.hidden = !msg;
+  if (msg) $("#okmsg").hidden = true;
+}
 function showOk(msg){ const e=$("#okmsg"); e.textContent=msg; e.hidden=!msg; if (msg) $("#err").hidden = true; }
 
 /* История разборов с Excel-файлами — IndexedDB этого браузера */
@@ -1015,7 +1030,7 @@ if (!SITES.some(([k]) => k === SITE)) SITE = "www";
 document.querySelectorAll(".siteSel").forEach(sel => {
   sel.innerHTML = SITES.map(([k, n]) => `<option value="${k}" ${k === SITE ? "selected" : ""}>${esc(n)}</option>`).join("");
   sel.onchange = () => { SITE = sel.value; try { localStorage.setItem("wclSite", SITE); } catch(e){}
-    document.querySelectorAll(".siteSel").forEach(o => o.value = SITE); loadZones(true); };
+    document.querySelectorAll(".siteSel").forEach(o => o.value = SITE); showErr(""); loadZones(true); };
 });
 function zoneOptions(zs){
   const groups = new Map();
@@ -1061,6 +1076,7 @@ async function loadZones(force){
       $("#tpFresh").textContent = ZONES[site] ? "Не удалось обновить список с Warcraft Logs — показан прошлый." : "";
       if (!ZONES[site]) { clearZones(e.needKey ? "Нужен ключ Warcraft Logs" : "Список не загрузился");
         showErr(e.message); if (e.needKey) $("#keyDlg").showModal(); }
+      else if (e.message.includes(FOREVER_PROFILE)) showErr(e.message);
     } finally { delete ZONES_LOADING[site]; }
   })();
   return ZONES_LOADING[site];
@@ -1988,7 +2004,7 @@ function renderRosterPlan(R){
     ${(R.heaviest||[]).length ? box(`Самые тяжёлые моменты образца (${esc(I.base.guild)})`, "5 секунд с наибольшим уроном по рейду у образца — и что на них нажала эта гильдия.",
       table(["Когда","Урон за 5 с","Механики","Что нажали"], R.heaviest.map(h => [h.time, num(h.damage), esc((h.abilities||[]).join(", ")),
         h.cds.length ? esc([...new Set(h.cds)].join(", ")) : '<span class="worse">ничего</span>']), {num:[1]})) : ""}
-    ${box(forever ? "Личные сейвы состава" : "Рейдовые кулдауны состава", "Талантов в экспорте нет: основные кулдауны — по классу и спеку, кулдауны-таланты — если их жмут лучшие гильдии на этом боссе. Если у игрока другой талант — поменяйте строку в заметке.",
+    ${box(forever ? "Личные сейвы состава" : "Рейдовые кулдауны состава", forever ? "Условные сейвы из киллов топа требуют подтверждения таланта. В заметку MRT попадают доступные сейвы." : "Талантов в экспорте нет: основные кулдауны — по классу и спеку, кулдауны-таланты — если их жмут лучшие гильдии на этом боссе. Если у игрока другой талант — поменяйте строку в заметке.",
       table(["Игрок","Кулдауны"], Object.entries(byPlayer).map(([p, cs]) => [`${esc(p)} <span style="color:var(--muted);font-size:13.5px">${esc(who(cs[0].cls, cs[0].spec))}</span>`,
         cs.map(c => `${esc(c.name)} <span style="color:var(--muted);font-size:13.5px">· откат ${mmss(c.cd).replace(/,0$/,"")} · ${esc(c.source)}</span>`).join("<br>")]))
       + ((R.players||[]).filter(p => !byPlayer[p.name]).length ? `<p class="hint">${forever ? "Личные сейвы не определены" : "Без рейдовых кулдаунов"}: ${R.players.filter(p => !byPlayer[p.name]).map(p => esc(p.name)).join(", ")}.</p>` : ""))}
@@ -2321,10 +2337,11 @@ function renderRaid(R){
       ${X.consumables ? (() => { const c = X.consumables;
           const cell = (v, ok) => v == null ? '<span style="color:var(--muted)">нет данных</span>' : v.length ? esc(v.join(", ")) : ok;
           return box("Расходники на пулле", (c.checked != null ? `Проверено игроков: ${c.checked}. ` : "") + "Боевое зелье — за весь бой.",
-            table(["Чего не было","Игроки"], [["Настой", cell(c.no_flask, "у всех есть")], ["Еда", cell(c.no_food, "у всех есть")],
+            table(["Чего не было","Игроки"], [["Настой", cell(c.no_flask, X.site === "forever" ? "у всех проверенных есть" : "у всех есть")], ["Еда", cell(c.no_food, "у всех есть")],
               ...(X.site === "forever" ? [] : [["Руна", cell(c.no_rune, "у всех есть")]]), ["Боевое зелье", cell(c.no_potion, "все использовали")]])
             + (X.site === "forever" ? table(["Расходник на пулле", "Игроки"],
-              [["Настой сопротивления", cell(c.resist_flask, "нет у проверенных игроков")]]) : ""));
+              [["Настой сопротивления", cell(c.resist_flask, "нет у проверенных игроков")],
+               ...(c.unknown_auras?.length ? [["Нет данных об аурах", esc(c.unknown_auras.join(", "))]] : [])]) : ""));
         })() : ""}
     </div>
     <div>

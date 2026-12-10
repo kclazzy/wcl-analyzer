@@ -91,7 +91,7 @@ def roster_cds(raw: dict, R: dict, talent_data=None) -> list[dict]:
             if site == "forever":
                 pressed_names[key] = c["name"]
     try:
-        taken = _taken_spells(raw.get("combatant") or [], talent_data, players)
+        taken = None if site == "forever" else _taken_spells(raw.get("combatant") or [], talent_data, players)
     except Exception:  # noqa: BLE001 — без талантов план строится по основным кулдаунам спеков
         taken = None
     dur = float((R.get("info") or {}).get("duration_s") or 0)
@@ -115,8 +115,10 @@ def roster_cds(raw: dict, R: dict, talent_data=None) -> list[dict]:
                 source = "обычно есть у спека, в бою не нажимал"
             else:
                 continue
-            gaps = [b - a for a, b in zip(ts, ts[1:])]
-            real_cd = round(min([cd] + [g for g in gaps if g > 20]) if gaps else cd, 1)
+            real_cd = cd
+            if site != "forever":
+                gaps = [b - a for a, b in zip(ts, ts[1:]) if b - a > 20]
+                real_cd = round(min([cd] + gaps), 1)
             out.append({"pid": p["id"], "player": p["name"], "role": p["role"], "cls": p["cls"], "spec": p["spec"],
                         "id": sid, "name": pressed_names.get((p["id"], sid)) or names.get(sid) or (name_en if latin else name_ru), "cd": real_cd, "used": len(ts),
                         "max_uses": int(dur // real_cd) + 1 if dur else None, "source": source})

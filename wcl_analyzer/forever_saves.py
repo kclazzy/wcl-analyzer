@@ -16,6 +16,17 @@ SAVES = {
     13033: ("Mage", "Ice Barrier", "Ледяная преграда", 30, False),
     22812: ("Druid", "Barkskin", "Дубовая кожа", 60, True),
 }
+
+# Спеки, в дереве которых есть талант. Для расовых способностей нужен фактический каст.
+TALENT_SPECS = {12975: "protection", 19263: "survival", 11958: "frost", 13033: "frost"}
+PHYSICAL_SAVES = frozenset({19263, 5277})
+
+
+def can_assign(spell_id: int, player_id: int, event: dict) -> bool:
+    targets = event.get("targets")
+    if targets is not None and player_id not in targets:
+        return False
+    return spell_id not in PHYSICAL_SAVES or event.get("school") == 1
 # Ранги и альтернативные ID обозначают одну способность.
 CAST_ALIASES = {
     642: 1020,

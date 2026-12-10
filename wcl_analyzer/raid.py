@@ -1031,11 +1031,14 @@ def _raid_extras(raw, players, rows, deaths, casts_by, cast_tgt, last_hits, take
 
     # 1. Расходники на пулле (ауры из CombatantInfo)
     from .forever_saves import resist_flask
+    from .raid_tank import _school
 
     cons = {}
     for ev in raw.get("combatant") or []:
         pid = int(ev.get("sourceID", -1))
         if pid not in players:
+            continue
+        if forever and not isinstance(ev.get("auras"), list):
             continue
         auras = ev.get("auras") or []
         names = [a.get("name") or nm(a.get("ability", a.get("abilityGameID"))) for a in auras]
@@ -1058,13 +1061,22 @@ def _raid_extras(raw, players, rows, deaths, casts_by, cast_tgt, last_hits, take
     else:
         out["consumables"] = None
 
+    if forever:
+        if out["consumables"] is None:
+            out["consumables"] = dict.fromkeys(("checked", "no_flask", "no_food", "no_rune", "resist_flask"))
+        out["consumables"]["unknown_auras"] = sorted(p["name"] for pid, p in players.items() if pid not in cons)
+    schools = _school(raw) if forever else {}
+
     # 2. Пики урона по рейду и рейдовые кулдауны лекарей
     per_s = defaultdict(float)
     who_s = defaultdict(set)
+    targets_by_hit = defaultdict(set)
     for pid, hits in last_hits.items():
         if pid in tanks:
             continue
-        for t, _ab, a in hits:
+        for t, ab, a in hits:
+            if forever:
+                targets_by_hit[(int(t), ab)].add(pid)
             per_s[int(t)] += a
             who_s[int(t)].add(pid)
     n_nt = max(1, sum(1 for p in players if p not in tanks))
@@ -1115,6 +1127,11 @@ def _raid_extras(raw, players, rows, deaths, casts_by, cast_tgt, last_hits, take
         if nxt[id(sp)] is not None:
             end = max(int(sp["t"]) + 1, min(end, int(nxt[id(sp)])))
         sp["peak_t"] = float(max(range(int(sp["t"]), end), key=lambda x: per_s.get(x, 0.0)))
+        if forever:
+            ab = sp["ability_id"]
+            sp["school"] = schools.get(ab)
+            start = int(sp["t"])
+            sp["targets"] = sorted(set().union(*(targets_by_hit.get((t, ab), set()) for t in range(start, end))))
         cov = _uniq_cds([c for c in near[id(sp)] if press_owner.get(id(c)) is sp])
         sp["covered_by"] = [f"{c['name']} ({c['player']})" for c in cov]
         sp["covered_ids"] = sorted({c["id"] for c in cov})
@@ -1165,6 +1182,7 @@ def _raid_extras(raw, players, rows, deaths, casts_by, cast_tgt, last_hits, take
         heavy.append({"t": float(i), "time": _fmt_t(i), "damage": round(win[i]), "share": round(win[i] / total_nt, 4),
                       "abilities": [nm(ab) for ab, _ in main.most_common(2)],
                       "ability_id": main.most_common(1)[0][0] if main else None,
+                      **({"school": schools.get(main.most_common(1)[0][0])} if forever and main else {}),
                       "cds": [f"{c['name']} ({c['player']})" for c in cds],
                       # для заметки MRT: кто, что и когда нажал (класс — для цвета имени)
                       "cd_list": [{"cd": c["name"], "player": c["player"], "id": c["id"], "t": round(c["t"], 1),

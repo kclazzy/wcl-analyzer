@@ -610,9 +610,12 @@ def _vs_top(wb, R, demo):
     s.title("Рейд против лучших киллов этого босса",
             "Пики урона сопоставлены по механике и её номеру в бою; кулдауны — по номеру способности.")
     if forever:
-        c = (X.get("consumables") or {}).get("resist_flask")
+        consumables = X.get("consumables") or {}
+        c = consumables.get("resist_flask")
         status = "нет данных" if c is None else ", ".join(c) or "нет у проверенных игроков"
         s.section("Настой сопротивления на пулле", status)
+        if consumables.get("unknown_auras"):
+            s.note("Нет данных об аурах: " + ", ".join(consumables["unknown_auras"]))
     plan = V["plan"] if V else X.get("plan") if forever else None
     if plan:
         s.section("План личных сейвов на следующий пулл" if forever else "План рейдовых кулдаунов на следующий пулл",
@@ -753,7 +756,8 @@ def write_roster_plan_workbook(R: dict, path: str | Path, wb=None) -> Path:
         for line in R["mrt"].split("\n"):
             s.cell(s.row, 1, line)
             s.row += 1
-    s.section("Личные сейвы состава" if I.get("site") == "forever" else "Рейдовые кулдауны состава", "По классу и спеку; таланты в экспорте не видны: основные кулдауны спека, а таланты — если их жмут лучшие гильдии (колонка «Почему»).")
+    s.section("Личные сейвы состава" if I.get("site") == "forever" else "Рейдовые кулдауны состава",
+              "Условные сейвы требуют подтверждения таланта у игрока." if I.get("site") == "forever" else "По классу и спеку; таланты в экспорте не видны: основные кулдауны спека, а таланты — если их жмут лучшие гильдии (колонка «Почему»).")
     s.table(["Игрок", "Кулдаун", "Роль", "Откат, с", "Почему"],
             [[c["player"], c["name"], c["role"], _v(c["cd"], 0), c["source"]] for c in R["roster_cds"]])
     s.section("Киллы топа, на которые опирается план")

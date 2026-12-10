@@ -1660,6 +1660,7 @@ class Handler(BaseHTTPRequestHandler):
                 CHECK_KEY(str(body.get("client_id", "")).strip(), str(body.get("client_secret", "")).strip())
                 return self._json({"ok": True})
             if path == "/api/zones":  # рейды выбранной версии игры — для «Топ прогресса» без лога и плана по составу
+                from .api import ForeverOptInError
                 from .config import SITES
                 site = body.get("site") if body.get("site") in SITES else "www"
                 cl = CLIENT_FACTORY(creds)
@@ -1668,6 +1669,8 @@ class Handler(BaseHTTPRequestHandler):
                 cl = _limited(cl, 0)
                 try:   # список — свежий с Warcraft Logs при каждом открытии; нет связи или лимит — из кэша
                     zones = cl.raid_zones(max_age_s=0, all_expansions=True)
+                except ForeverOptInError:
+                    raise
                 except Exception:  # noqa: BLE001
                     zones = cl.raid_zones(max_age_s=30 * 86400, all_expansions=True)
                 return self._json({"zones": zones, "site": site, "fetched": time.time()})

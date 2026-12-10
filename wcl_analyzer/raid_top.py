@@ -327,6 +327,7 @@ def make_plan(X: dict, ref: dict, late: list[dict], names: dict, phases: list[di
     которых у топа нет, план берёт образец с этой же способности у топа — какие кулдауны и сколько."""
     phases = phases or []
     personal = X.get("site") == "forever"
+    from .forever_saves import SAVES, can_assign
 
     def ph_n(t: float) -> int | None:
         cur = None
@@ -360,8 +361,10 @@ def make_plan(X: dict, ref: dict, late: list[dict], names: dict, phases: list[di
         return ev.get("phase") or ph_n(at)
     cds: dict = {}
     pool = X.get("roster_cds")
-    if pool:
+    if pool or (personal and pool is not None):
         for c in pool:
+            if personal and c.get("conditional"):
+                continue
             cds[(c["pid"], c["id"])] = {"player": c["player"], "name": c["name"], "id": c["id"], "cd": float(c["cd"]),
                                         "cls": c.get("cls") or ""}
     else:
@@ -375,11 +378,13 @@ def make_plan(X: dict, ref: dict, late: list[dict], names: dict, phases: list[di
             known = game_data.cooldown(key[1])
             seen = min(gaps) if gaps else None
             cds[key]["cd"] = min(v for v in (known, seen) if v) if (known or seen) else DEFAULT_CD_S
+            if personal and key[1] in SAVES:
+                cds[key]["cd"] = SAVES[key[1]][3]
     find = resolver(ref, ref_ph)
     my_pk = _phase_keys(X.get("spikes", []))
     events = [{"t": s.get("peak_t", s["t"]), "mechanic": f"«{s['ability']}» №{s.get('k', 1)}", "key": (s.get("ability_id"), s.get("k", 1)),
                "prio": s["damage"], "deaths": s.get("deaths", 0), "phase": s.get("phase"),
-               "pk": my_pk.get(id(s))} for s in X.get("spikes", [])]
+               "school": s.get("school"), "targets": s.get("targets"), "pk": my_pk.get(id(s))} for s in X.get("spikes", [])]
     top_dmg = max((e["prio"] for e in events), default=1.0)
     for r in late:
         events.append({"t": r["peak_t"], "mechanic": r["mechanic"], "key": r["_key"], "prio": top_dmg * 0.5 * (r["top_share"] or 0.5),
@@ -412,6 +417,8 @@ def make_plan(X: dict, ref: dict, late: list[dict], names: dict, phases: list[di
     def fit_at(st, k):
         """Когда нажать кулдаун k на этот пик (None — нельзя): на один пик — разные игроки и разные способности:
         два одинаковых кулдауна одного класса (два «Ободряющих клича», два гимна) не складываются в пользу рейда."""
+        if personal and not can_assign(k[1], k[0], st["ev"]):
+            return None
         if k[0] in st["players"] or (not personal and any(k[1] == p[0][1] for p in st["picks"])):
             return None
         for lead in range(PRESS_WINDOW_S[1], PRESS_WINDOW_S[0] - 1, -1):
@@ -550,13 +557,15 @@ def make_plan(X: dict, ref: dict, late: list[dict], names: dict, phases: list[di
             row.update({"cd": f["cd"], "player": f["player"], "like_top": any(x["like_top"] for x in row["picks"])})
         else:
             row.update({"cd": None, "player": None, "like_top": False})
-        row["_t"] = ev["t"]
+        row["_event"] = ev
         row["_keys"] = [k for k, _ in picks] + [k for k, _ in heal]
         plan.append(row)
     # Запасные варианты: кулдауны, которые к этому пику откатаны и не мешают остальному плану
     for row in plan:
-        at = max(0.0, row["_t"] - PRESS_LEAD_S)
-        spare = [k for k in cds if k not in row["_keys"] and free(k, at)]
+        event = row["_event"]
+        at = max(0.0, event["t"] - PRESS_LEAD_S)
+        spare = [k for k in cds if k not in row["_keys"] and free(k, at)
+                 and (not personal or can_assign(k[1], k[0], event))]
         busy = {cds[k]["player"] for k in row["_keys"]}  # сначала — другие игроки, не те, кто уже жмёт
         spare.sort(key=lambda k: (cds[k]["player"] in busy, -game_data.power(k[1]), cds[k]["cd"]))
         seen, out = {k[0] if personal else k[1] for k in row["_keys"]}, []  # запасные — без повторов уже назначенной способности
@@ -569,7 +578,7 @@ def make_plan(X: dict, ref: dict, late: list[dict], names: dict, phases: list[di
             if len(out) >= MAX_SPARE:
                 break
         row["spare"] = out
-        del row["_t"], row["_keys"]
+        del row["_event"], row["_keys"]
     return sorted(plan, key=lambda r: r["t"])
 
 

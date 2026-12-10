@@ -2,11 +2,15 @@
 import re
 import sys
 import tempfile
+from unittest.mock import patch
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from openpyxl import load_workbook
+from requests import Response
+
+from wcl_analyzer.api import ForeverOptInError, WCLClient, WCLError
 
 from wcl_analyzer.excel_raid import write_raid_workbook
 from wcl_analyzer.raid import run_raid
@@ -65,12 +69,79 @@ def test_forever_saves():
 def test_identical_personal_saves():
     roster = [{"name": name, "cls": "Mage", "spec": "Frost", "role": "DPS"} for name in ("А", "Б")]
     cds = roster_cooldowns(roster, 60, {11958: 1}, 1, site="forever")
+    for c in cds:
+        c["conditional"] = False
     peak = {"t": 30, "damage": 1000, "ability": "Удар", "deaths": 1}
     plan = make_plan({"site": "forever", "roster_cds": cds, "spikes": [peak]}, {}, [], {})
     assert {(p["player"], p["id"]) for p in plan[0]["picks"]} == {("А", 11958), ("Б", 11958)}
 
 
+def test_plan_matches_damage_and_targets():
+    roster = [{"name": "Разбойник", "cls": "Rogue", "spec": "Combat", "role": "DPS"},
+              {"name": "Паладин", "cls": "Paladin", "spec": "Holy", "role": "Лекарь"}]
+    cds = roster_cooldowns(roster, 60, site="forever")
+    peak = {"t": 30, "damage": 1000, "ability": "Огненная волна", "school": 4, "targets": [1]}
+    plan = make_plan({"site": "forever", "roster_cds": cds, "spikes": [peak]}, {}, [], {})
+    assert not plan[0]["picks"] and not plan[0]["spare"], plan
+    peak.update(school=1)
+    plan = make_plan({"site": "forever", "roster_cds": cds, "spikes": [peak]}, {}, [], {})
+    assert [p["id"] for p in plan[0]["picks"]] == [5277] and not plan[0]["spare"], plan
+
+
+def test_roster_talents():
+    roster = [{"name": spec, "cls": "Mage", "spec": spec, "role": "DPS"} for spec in ("Fire", "Frost")]
+    cds = roster_cooldowns(roster, 60, {13033: 2}, 2, site="forever")
+    assert [(c["player"], c["id"], c["conditional"]) for c in cds] == [("Frost", 13033, True)], cds
+    peak = {"t": 30, "damage": 1000, "ability": "Удар"}
+    plan = make_plan({"site": "forever", "roster_cds": cds, "spikes": [peak]}, {}, [], {})
+    assert not plan[0]["picks"] and not plan[0]["spare"], plan
+
+
+def test_reset_and_missing_auras():
+    client = ForeverClient()
+    fight = client.fights[-1]
+    events = client._gen(fight["id"])
+    pid = PID["Игрок"]
+    for t, spell in ((20, 11958), (45, 12472), (50, 11958)):
+        events["casts"].append({"type": "cast", "sourceID": pid, "abilityGameID": spell,
+                                "timestamp": fight["startTime"] + t * 1000})
+    next(e for e in events["combatant"] if e["sourceID"] == pid).pop("auras")
+    extras = run_raid(client, DEMO_URL, log=lambda *_: None, talent_data=[], compare_top=False)["extras"]
+    ice_block = next(c for c in extras["roster_cds"] if c["pid"] == pid and c["id"] == 11958)
+    assert (ice_block["cd"], ice_block["used"]) == (300, 2), ice_block
+    cons = extras["consumables"]
+    assert "Игрок" not in cons["no_flask"] and "Игрок" in cons["unknown_auras"], cons
+
+
+def test_api_opt_in():
+    client = WCLClient("test", "test", None).for_site("forever")
+    reply = Response()
+    reply.status_code = 401
+    reply._content = (b'{"status":401,"error":"To use the WoW Forever API, the API key must be opted '
+                      b'into the new API rate limits. See https://forever.warcraftlogs.com/profile for opt-in."}')
+    with patch.object(client, "_post", return_value=reply):
+        try:
+            client.query("query { worldData { zones { id } } }", use_cache=False)
+        except ForeverOptInError as error:
+            assert "Включите новые лимиты API" in str(error), error
+            assert "https://forever.warcraftlogs.com/profile" in str(error), error
+        else:
+            raise AssertionError("Отказ API должен объяснять, как подключить WoW Forever")
+        reply._content = b'{"error":"Unauthorized"}'
+        try:
+            client.query("query { worldData { zones { id } } }", use_cache=False)
+        except WCLError as error:
+            assert not isinstance(error, ForeverOptInError), error
+            assert "401" in str(error), error
+        else:
+            raise AssertionError("Обычный HTTP 401 должен остаться ошибкой API")
+
+
 if __name__ == "__main__":
     test_forever_saves()
     test_identical_personal_saves()
+    test_plan_matches_damage_and_targets()
+    test_roster_talents()
+    test_reset_and_missing_auras()
+    test_api_opt_in()
     print("OK WoW Forever: личные сейвы, настой на пулле, MRT, Excel и несколько игроков одного класса")

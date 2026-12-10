@@ -132,7 +132,8 @@ def roster_cooldowns(players: list[dict], duration: float, top_use: dict | None 
     """Рейдовые кулдауны состава по классу и спеку (как roster_cds у разбора лога). Талантов в экспорте нет:
     основные кулдауны спека — всегда, а кулдауны-таланты (Апофеоз, Перерождение, Древо Жизни…) — если их
     жмут хотя бы в половине загруженных киллов топа. Из двух вариантов одного узла — тот, что у топа чаще."""
-    from .raid_cds import candidates
+    from .raid_cds import _norm, candidates
+    from .forever_saves import TALENT_SPECS
     from . import game_data
     top_use = top_use or {}
     pairs = list(CHOICE) + [(int(x["id"]), int(x["choice_with"])) for x in game_data.raid_cds() if x.get("choice_with")]
@@ -143,7 +144,11 @@ def roster_cooldowns(players: list[dict], duration: float, top_use: dict | None 
             if core:
                 got[sid] = (name, cd, "обычно есть у спека")
             elif n_kills and top_use.get(sid, 0) >= max(1, n_kills / 2):
-                got[sid] = (name, cd, f"талант: у топа жмут в {top_use[sid]} из {n_kills} киллов")
+                if site == "forever":
+                    if TALENT_SPECS.get(sid) == _norm(p["spec"]):
+                        got[sid] = (name, cd, "условно: подтвердите талант у игрока")
+                else:
+                    got[sid] = (name, cd, f"талант: у топа жмут в {top_use[sid]} из {n_kills} киллов")
         for a, b in pairs:  # из узла выбора — один вариант
             if a in got and b in got:   # остаётся тот, что у топа чаще; поровну — основной кулдаун спека
                 rank = {x: (top_use.get(x, 0), "талант" not in got[x][2], -x) for x in (a, b)}
@@ -153,7 +158,8 @@ def roster_cooldowns(players: list[dict], duration: float, top_use: dict | None 
             cd = common.get(sid, cd)   # откат с талантом, который берут почти все (Мрак, Перемотка)
             out.append({"pid": i + 1, "player": p["name"], "role": p["role"], "cls": p["cls"], "spec": p["spec"],
                         "id": sid, "name": name, "cd": cd, "used": 0,
-                        "max_uses": int(duration // cd) + 1 if duration else None, "source": source})
+                        "max_uses": int(duration // cd) + 1 if duration else None, "source": source,
+                        **({"conditional": sid in TALENT_SPECS} if site == "forever" else {})})
     out.sort(key=lambda c: (c["role"] != "Лекарь", c["player"], -c["cd"]))
     return out
 
@@ -213,7 +219,7 @@ def plan_events(R: dict) -> list[dict]:
         name = (h.get("abilities") or ["урон по рейду"])[0]
         spikes.append({"t": h["t"], "peak_t": h["t"] + 2, "time": h["time"], "damage": h["damage"],
                        "ability": f"Тяжёлый момент: {name}", "ability_id": extra, "k": 1,
-                       "phase": _phase_of(h["t"], phases), "heavy_moment": True})
+                       "phase": _phase_of(h["t"], phases), "school": h.get("school"), "heavy_moment": True})
     return sorted(spikes, key=lambda s: s["t"])
 
 
@@ -300,6 +306,8 @@ def run_roster_plan(client, encounter_id: int, difficulty: int, minutes: float, 
     for c in cds:
         names[c["id"]] = c["name"]
     events = plan_events(R)
+    for event in events:
+        event.pop("targets", None)  # ID игроков образца не относятся к новому составу
     base = getattr(client, "site_url", None) or SITE_URL   # сайт той версии игры (Classic, SoD…)
     X = {"roster_cds": cds, "spikes": events, "site": site}
     plan = make_plan(X, _aggregate(kills), [], names, phases, _aggregate(kills, by_phase=True))

@@ -20,10 +20,9 @@ import threading
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
-TOOLTIP = "https://nether.wowhead.com/tooltip/spell/{id}?dataEnv=1&locale=7"
-PAGE = "https://www.wowhead.com/ru/spell={id}"
-FOREVER_PAGE = "https://www.wowhead.com/forever/ru/{kind}={id}"
-FOREVER_TOOLTIP = "https://nether.wowhead.com/forever/tooltip/spell/{id}?locale=7"
+# Season of Discovery и Era используют общий каталог Wowhead Classic.
+WOWHEAD_PATHS = {"www": "", "classic": "/mop-classic", "fresh": "/tbc",
+                 "sod": "/classic", "vanilla": "/classic", "forever": "/forever"}
 UA = "WCL-Analyzer (+https://github.com/kclazzy/wcl-analyzer)"
 MAX_DESC = 280
 VERSION = 2   # способ обработки описаний; поменялся — сборщик гайдов перекачивает описания заново
@@ -34,18 +33,17 @@ _LOCK = threading.Lock()
 
 
 def page_url(spell_id, site: str = "www") -> str:
-    if site == "forever":
-        return FOREVER_PAGE.format(kind="spell", id=int(spell_id))
-    return PAGE.format(id=int(spell_id))
-
+    path = WOWHEAD_PATHS.get(site, "")
+    return f"https://www.wowhead.com{path}/ru/spell={int(spell_id)}"
 
 
 def mechanic_url(spell_id: int | None, site: str = "www") -> str | None:
     """У событий без ID и обычного ближнего удара своей страницы нет."""
     return page_url(spell_id, site) if spell_id and spell_id > 1 else None
 
+
 def forever_item_url(item_id: int) -> str:
-    return FOREVER_PAGE.format(kind="item", id=item_id)
+    return f"https://www.wowhead.com{WOWHEAD_PATHS['forever']}/ru/item={item_id}"
 
 
 def _text(fragment: str) -> str:
@@ -113,8 +111,10 @@ def _get_json(url: str, timeout: float):
 def fetch(spell_id, timeout: float = 8, site: str = "www") -> dict | None:
     """Подсказка с Wowhead (без кэша). None — не нашлось или нет связи."""
     try:
-        template = FOREVER_TOOLTIP if site == "forever" else TOOLTIP
-        return parse_tooltip(_get_json(template.format(id=int(spell_id)), timeout))
+        path = WOWHEAD_PATHS.get(site, "")
+        query = "locale=7" if path else "dataEnv=1&locale=7"
+        url = f"https://nether.wowhead.com{path}/tooltip/spell/{int(spell_id)}?{query}"
+        return parse_tooltip(_get_json(url, timeout))
     except Exception:  # noqa: BLE001 — описание необязательно
         return None
 
@@ -146,7 +146,7 @@ def lookup(spell_ids, save: bool | None = None, limit: int = 15, timeout: float 
     остальные (не больше limit) — параллельными запросами к Wowhead. save=False — ничего не пишем на диск."""
     save = SAVE["enabled"] if save is None else save
     now = time.time()
-    prefix = "forever:" if site == "forever" else ""
+    prefix = f"{site}:" if WOWHEAD_PATHS.get(site) else ""
     keys = {int(i): f"{prefix}{int(i)}" for i in spell_ids if i and 0 < int(i) < 2_000_000}
     ids = [i for i, key in keys.items() if now - _MISS.get(key, -1e9) > MISS_TTL_S]
     with _LOCK:

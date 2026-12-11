@@ -332,12 +332,13 @@ def enrich_windows(B: dict, dur: float, online: bool = True) -> None:
     if not ws:
         return
     from .guides import spell_ru
-    desc = {w["id"]: (spell_ru(w["id"]) or {}).get("desc") for w in ws}
+    site = B.get("site") or "www"
+    desc = {w["id"]: (spell_ru(w["id"]) or {}).get("desc") if site == "www" else None for w in ws}
     need = [i for i, d in desc.items() if not d and i > 0]
     if need and online:
         try:
             from . import wowhead
-            got = wowhead.lookup(need, limit=10, timeout=3)
+            got = wowhead.lookup(need, limit=10, timeout=3, site=site)
             desc.update({i: (got.get(i) or {}).get("desc") for i in need})
         except Exception:  # noqa: BLE001 — описание необязательно
             pass

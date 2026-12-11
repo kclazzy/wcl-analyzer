@@ -174,6 +174,37 @@ def test_forever_wowhead_links():
         assert wowhead.lookup([11958], save=False)[11958]["name"] == "Retail"
 
 
+def test_wowhead_uses_the_report_version():
+    from wcl_analyzer import wowhead
+    from wcl_analyzer.raid import guide_info_for
+    from wcl_analyzer.raid_burst import enrich_windows
+
+    versions = {"www": "", "classic": "/mop-classic", "fresh": "/tbc",
+                "sod": "/classic", "vanilla": "/classic", "forever": "/forever"}
+    spell = 1330887
+    name = "Аура возмездия"
+    with patch.dict(wowhead._MEM, {"_disk": True}, clear=True), \
+         patch.dict(wowhead._MISS, clear=True), \
+         patch.dict(wowhead.SAVE, {"enabled": False}), \
+         patch.object(wowhead, "_get_json") as get_json:
+        for site, path in versions.items():
+            tooltip = f"https://nether.wowhead.com{path}/tooltip/spell/{spell}"
+            query = "locale=7" if path else "dataEnv=1&locale=7"
+            url = f"https://www.wowhead.com{path}/ru/spell={spell}"
+            get_json.return_value = {"name": name, "tooltip": f"<table></table><table>{site}</table>"}
+            assert wowhead.mechanic_url(spell, site) == url
+            guide = guide_info_for({name}, {spell: name}, {}, site=site)[name]
+            assert guide["url"] == url and guide["desc"] == site
+            assert get_json.call_args.args[0] == f"{tooltip}?{query}"
+            if site != "www":
+                assert guide["site"] == site
+        burst = {"site": "forever", "windows": [{"id": spell, "amp": None}]}
+        with patch("wcl_analyzer.guides.spell_ru", return_value={"desc": "Retail"}), \
+             patch("wcl_analyzer.raid_burst.refresh"):
+            enrich_windows(burst, 80)
+        assert burst["windows"][0]["desc"] == "forever"
+
+
 def test_personal_timing_and_buffs():
     client = ForeverClient()
     client._no_batch = True
@@ -420,6 +451,7 @@ if __name__ == "__main__":
     test_reset_and_missing_auras()
     test_api_opt_in()
     test_forever_wowhead_links()
+    test_wowhead_uses_the_report_version()
     test_personal_timing_and_buffs()
     test_regular_flask_ids()
     test_save_before_phase_transition()

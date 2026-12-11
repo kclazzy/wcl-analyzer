@@ -414,7 +414,7 @@ def guide_info_for(quoted: set, names: dict, f: dict, online: bool = True, site:
             by_name[n].append(sid)
     out, missing = {}, {}
     for n in quoted:
-        if site == "forever":
+        if site != "www":
             if by_name.get(n):
                 missing[n] = by_name[n][0]
             continue
@@ -426,7 +426,7 @@ def guide_info_for(quoted: set, names: dict, f: dict, online: bool = True, site:
             missing[n] = by_name[n][0]
     if missing:
         from . import wowhead
-        options = {"site": site} if site == "forever" else {}
+        options = {"site": site} if site != "www" else {}
         wh = wowhead.lookup(missing.values(), **options) if online else {}
         for n, sid in missing.items():
             w = wh.get(int(sid)) or {}

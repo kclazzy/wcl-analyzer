@@ -28,7 +28,7 @@ def ability_links(R: dict, master: dict) -> dict:
     from .wowhead import page_url
     texts = list(R.get("brief") or []) + [i.get("text", "") for i in R.get("issues") or []]
     want = {m for t in texts for m in _QUOTE.findall(t or "")}
-    site = (R.get("extras") or {}).get("site", "www")
+    site = (R.get("extras") or {}).get("site") or (R.get("info") or {}).get("site") or "www"
     guide = R.get("guide_links") or {}
     ids: dict = {}
     for a in master.get("abilities") or []:
@@ -37,7 +37,7 @@ def ability_links(R: dict, master: dict) -> dict:
             ids.setdefault(n, int(gid))   # одинаковое имя у разных номеров — первый, как на странице
     out = {}
     for n in want:
-        if site != "forever" and guide.get(n):
+        if site == "www" and guide.get(n):
             out[n] = guide[n]
         elif n in ids:
             out[n] = page_url(ids[n], site)

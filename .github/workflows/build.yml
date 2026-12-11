@@ -131,8 +131,22 @@ jobs:
       - name: Подготовка Android SDK
         run: |
           api=$(sed -n 's/^android.api = //p' android/buildozer.spec)
-          sdkmanager --sdk_root="$ANDROID_HOME" "platforms;android-$api" "build-tools;$api.0.0"
-          test -x "$ANDROID_HOME/build-tools/$api.0.0/aidl"
+          sdk="$HOME/.buildozer/android/platform/android-sdk"
+          tools="$sdk/cmdline-tools/12.0"
+          if [ ! -x "$tools/bin/sdkmanager" ]; then
+            tmp=$(mktemp -d)
+            curl --fail --retry 3 -o "$tmp/tools.zip" https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+            unzip -q "$tmp/tools.zip" -d "$tmp"
+            mkdir -p "$sdk/cmdline-tools"
+            mv "$tmp/cmdline-tools" "$tools"
+          fi
+          # Buildozer тоже вызывает sdkmanager и ищет его по старому пути.
+          mkdir -p "$sdk/tools/bin"
+          ln -sfn "$tools/bin/sdkmanager" "$sdk/tools/bin/sdkmanager"
+          { yes || true; } | "$tools/bin/sdkmanager" --sdk_root="$sdk" --licenses
+          "$tools/bin/sdkmanager" --sdk_root="$sdk" "platform-tools" "platforms;android-$api" "build-tools;$api.0.0"
+          test -x "$sdk/build-tools/$api.0.0/aidl"
+          echo "WCL_ANDROID_BUILD_TOOLS=$sdk/build-tools/$api.0.0" >> "$GITHUB_ENV"
       - name: Ключ подписи APK
         # Постоянный ключ из секретов репозитория: Play Защита доверяет приложению, подписанному
         # одним и тем же ключом, и обновления ставятся поверх без удаления (данные сохраняются).
@@ -162,7 +176,7 @@ jobs:
           cd android
           # Номер версии растёт с каждой сборкой — Android ставит обновление поверх
           sed -i "s/^version = .*/version = 1.1.${{ github.run_number }}/" buildozer.spec
-          sed -i "/^\[app\]$/a android.sdk_path = $ANDROID_HOME\nandroid.skip_update = True" buildozer.spec
+          sed -i "/^\[app\]$/a android.skip_update = True" buildozer.spec
           set +e
           { yes || true; } | buildozer -v android release > build.log 2>&1
           code=${PIPESTATUS[1]}
@@ -183,8 +197,7 @@ jobs:
           fi
       - name: Проверка подписи APK
         run: |
-          api=$(sed -n 's/^android.api = //p' android/buildozer.spec)
-          "$ANDROID_HOME/build-tools/$api.0.0/apksigner" verify --print-certs android/bin/*.apk
+          "$WCL_ANDROID_BUILD_TOOLS/apksigner" verify --print-certs android/bin/*.apk
       - uses: actions/upload-artifact@v4
         with:
           name: WCL-Analyzer-Android

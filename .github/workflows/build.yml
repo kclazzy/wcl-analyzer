@@ -140,12 +140,14 @@ jobs:
             mkdir -p "$sdk/cmdline-tools"
             mv "$tmp/cmdline-tools" "$tools"
           fi
-          # Buildozer тоже вызывает sdkmanager и ищет его по старому пути.
+          # python-for-android ищет avdmanager в latest, а Buildozer ищет sdkmanager в tools/bin.
+          ln -sfn 12.0 "$sdk/cmdline-tools/latest"
           mkdir -p "$sdk/tools/bin"
           ln -sfn "$tools/bin/sdkmanager" "$sdk/tools/bin/sdkmanager"
           { yes || true; } | "$tools/bin/sdkmanager" --sdk_root="$sdk" --licenses
           "$tools/bin/sdkmanager" --sdk_root="$sdk" "platform-tools" "platforms;android-$api" "build-tools;$api.0.0"
           test -x "$sdk/build-tools/$api.0.0/aidl"
+          ANDROID_HOME="$sdk" "$sdk/cmdline-tools/latest/bin/avdmanager" list target | grep "API level: $api"
           echo "WCL_ANDROID_BUILD_TOOLS=$sdk/build-tools/$api.0.0" >> "$GITHUB_ENV"
       - name: Ключ подписи APK
         # Постоянный ключ из секретов репозитория: Play Защита доверяет приложению, подписанному

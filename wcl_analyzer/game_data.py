@@ -116,8 +116,15 @@ def data() -> dict:
     return _DATA
 
 
+MIN_RAID_COOLDOWN_S = 30
+
+
+def eligible_raid_cooldown(seconds: float) -> bool:
+    return float(seconds) > MIN_RAID_COOLDOWN_S
+
+
 def raid_cds() -> list[dict]:
-    return data()["raid_cds"]
+    return _memo("eligible_raid_cds", lambda: [c for c in data()["raid_cds"] if eligible_raid_cooldown(c["cd"])])
 
 
 _MEMO: dict = {}

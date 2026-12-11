@@ -97,8 +97,8 @@ def test_plan_matches_damage_and_targets():
 
 def test_roster_talents():
     roster = [{"name": spec, "cls": "Mage", "spec": spec, "role": "DPS"} for spec in ("Fire", "Frost")]
-    cds = roster_cooldowns(roster, 60, {13033: 2}, 2, site="forever")
-    assert [(c["player"], c["id"], c["conditional"]) for c in cds] == [("Frost", 13033, True)], cds
+    cds = roster_cooldowns(roster, 60, {11958: 2}, 2, site="forever")
+    assert [(c["player"], c["id"], c["conditional"]) for c in cds] == [("Frost", 11958, True)], cds
     peak = {"t": 30, "damage": 1000, "ability": "Удар"}
     plan = make_plan({"site": "forever", "roster_cds": cds, "spikes": [peak]}, {}, [], {})
     assert not plan[0]["picks"] and not plan[0]["spare"], plan
@@ -179,6 +179,7 @@ def test_personal_timing_and_buffs():
     client._no_batch = True
     fight = client.fights[-1]
     pid = PID["Игрок"]
+    paladin = PID["Брам"]
     players = [PID[name] for name, _, _, role in ROSTER if role != "tank"]
     events = client._gen(fight["id"])
 
@@ -187,20 +188,20 @@ def test_personal_timing_and_buffs():
                 "sourceID": source, "targetID": target, **fields}
 
     events["taken"] = [event(100, "damage", WAVE, BOSS, p, amount=1000) for p in players]
-    events["taken"].append(event(106, "damage", SHARDS, BOSS, pid, amount=21000))
+    events["taken"].append(event(106, "damage", SHARDS, BOSS, paladin, amount=21000))
     events["deaths"] = []
-    events["casts"] = [event(98, "cast", 11958, pid, pid), event(104, "cast", 13033, pid, pid)]
+    events["casts"] = [event(98, "cast", 11958, pid, pid), event(104, "cast", 1020, paladin, paladin)]
     events["personal_buffs"] = [
         event(98, "applybuff", 11958, pid, pid), event(99, "removebuff", 11958, pid, pid),
-        event(104, "applybuff", 13033, pid, pid), event(106, "removebuff", 13033, pid, pid),
+        event(104, "applybuff", 1020, paladin, paladin), event(107, "removebuff", 1020, paladin, paladin),
     ]
 
     result = run_raid(client, DEMO_URL, log=lambda *_: None, talent_data=[], compare_top=False)["extras"]
     by_spell = {s["ability_id"]: s for s in result["spikes"]}
     assert by_spell[WAVE]["peak_t"] == 100
     assert by_spell[WAVE]["covered_ids"] == []
-    assert by_spell[SHARDS]["peak_t"] == 106 and by_spell[SHARDS]["targets"] == [pid]
-    assert by_spell[SHARDS]["covered_ids"] == [13033]
+    assert by_spell[SHARDS]["peak_t"] == 106 and by_spell[SHARDS]["targets"] == [paladin]
+    assert by_spell[SHARDS]["covered_ids"] == [1020]
     for row in result["plan"]:
         impact = 100 if "Ледяная волна" in row["mechanic"] else 106
         assert row["t"] < impact
@@ -208,14 +209,14 @@ def test_personal_timing_and_buffs():
     # Оставляем только опасный удар по одному игроку.
     events["taken"] = events["taken"][-1:]
     result = run_raid(client, DEMO_URL, log=lambda *_: None, talent_data=[], compare_top=False)["extras"]
-    assert result["spikes"][0]["targets"] == [pid] and result["plan"][0]["picks"]
+    assert result["spikes"][0]["targets"] == [paladin] and result["plan"][0]["picks"]
 
 
     # Без событий баффов каст сохранится в истории, а покрытие не подтверждается.
     events["personal_buffs"] = []
     result = run_raid(client, DEMO_URL, log=lambda *_: None, talent_data=[], compare_top=False)["extras"]
     assert result["spikes"][0]["covered_ids"] == []
-    assert any(c["id"] == 13033 and c["on_peak"] is None for c in result["raid_cds"])
+    assert any(c["id"] == 1020 and c["on_peak"] is None for c in result["raid_cds"])
 
 
 def test_regular_flask_ids():
@@ -304,6 +305,42 @@ def test_flask_hint_by_damage_school():
     assert all("resist_flask_hint" not in row for row in retail)
 
 
+def test_minimum_cooldown_and_damage_school():
+    from wcl_analyzer.raid import analyze_raid, fetch_raid_raw
+
+    raw = fetch_raid_raw(ForeverClient(), DEMO_URL, log=lambda *_: None)
+    pid = PID["Игрок"]
+    t = raw["fight"]["startTime"] + 30_000
+    raw["report"]["masterData"]["abilities"] += [
+        {"gameID": 32409, "name": "Shadow Word: Death", "type": 32},
+        {"gameID": 999111, "name": "Слово Тьмы: Смерть", "type": 32},
+        {"gameID": 999112, "name": "Волна стихий", "type": 20},
+    ]
+    raw["taken"] = [{"type": "damage", "timestamp": t, "sourceID": BOSS, "targetID": pid,
+                     "abilityGameID": sid, "amount": 1000000} for sid in (32409, 999111, 999112)]
+    raw["casts"] = [{"type": "cast", "timestamp": t - 1000, "sourceID": pid,
+                     "abilityGameID": sid} for sid in (13033, 11958)]
+    result = analyze_raid(raw)
+    assert [(a["id"], a["damage_type"]) for a in result["abilities"]] == [(999112, "Огонь / Лёд")]
+    assert [s["ability_id"] for s in result["extras"]["spikes"]] == [999112]
+    assert [c["id"] for c in result["extras"]["raid_cds"]] == [11958]
+    roster = [{"name": "Маг", "cls": "Mage", "spec": "Frost", "role": "DPS"}]
+    assert [c["id"] for c in roster_cooldowns(roster, 60, {13033: 1, 11958: 1}, 1, site="forever")] == [11958]
+
+    from wcl_analyzer import game_data
+    custom = {"raid_cds": [{"id": 41, "name": "Щит", "class": "Mage", "cd": 30},
+                           {"id": 42, "name": "Барьер", "class": "Mage", "cd": 31}]}
+    with patch.object(game_data, "data", return_value=custom):
+        assert game_data.cd_ids() == {42}
+        assert game_data.cast_cooldown(41, "Щит", "Mage", "Frost") is None
+        assert game_data.cast_cooldown(42, "Барьер", "Mage", "Frost")["cd"] == 31
+
+    with tempfile.TemporaryDirectory() as directory:
+        path = write_raid_workbook(result, Path(directory) / "schools.xlsx")
+        sheet = load_workbook(path)["Механики"]
+        assert any(row[0] == "Волна стихий" and row[-1] == "Огонь / Лёд" for row in sheet.values)
+
+
 if __name__ == "__main__":
     test_forever_saves()
     test_identical_personal_saves()
@@ -319,4 +356,5 @@ if __name__ == "__main__":
     test_forever_barkskin_and_instant_heal()
     test_self_healing_does_not_count_as_raid_coverage()
     test_flask_hint_by_damage_school()
+    test_minimum_cooldown_and_damage_school()
     print("OK WoW Forever: личные сейвы, настой на пулле, MRT, Excel и несколько игроков одного класса")

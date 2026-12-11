@@ -15,6 +15,7 @@ from . import stats as _st
 from .collect import _pick_fight
 from .compare import _fmt_t, _n
 from .config import DIFFICULTY_NAMES, SITE_URL
+from .damage_schools import school_name
 
 from .logs import boss_actor_ids, merge_intervals, parse_report_url
 from .metrics import HEALTHSTONE_RE, LUST_IDS, LUST_RE, POTION_RE
@@ -58,6 +59,18 @@ NOT_RAID_CD_RE = re.compile(
     r"Распыление магии|Смягчение удара|Кольцо мира|Кувырок|Торпеда ци|Тигриное рвение|Круговой удар ногой|"
     r"Трансцендентность.*|Растяжение времени|Обсидиановая чешуя|Возрождающееся пламя|Парение|Спасение|Временная спираль)$",
     re.I)
+
+
+SW_DEATH_IDS = frozenset({32379, 32409, 32996, 48157, 48158})
+SW_DEATH_NAMES = frozenset({"shadow word: death", "слово тьмы: смерть"})
+
+
+def _without_shadow_word_death(raw: dict, names: dict) -> dict:
+    # Урон отдачи может прийти без корректного sourceID. Причину смерти из Deaths сохраняем.
+    excluded = SW_DEATH_IDS | {sid for sid, name in names.items()
+                               if name.strip().casefold() in SW_DEATH_NAMES}
+    return {**raw, "taken": [event for event in raw.get("taken") or []
+                             if int(event.get("abilityGameID") or 0) not in excluded]}
 
 ROLE_RU = {"tank": "Танк", "healer": "Лекарь", "dps": "DPS"}
 ROLE_ORDER = {"tank": 0, "healer": 1, "dps": 2}
@@ -435,6 +448,9 @@ def analyze_raid(raw: dict, avoidable: set | None = None) -> dict:
     # «Unknown Ability» в отчёте — с номером, чтобы способность можно было найти на Wowhead
     names = {k: (f"Unknown Ability #{k}" if v == "Unknown Ability" and k > 1 else v) for k, v in names.items()}
     nm = lambda ab: names.get(int(ab), f"Spell {ab}") if ab is not None else "—"  # noqa: E731
+    raw = _without_shadow_word_death(raw, names)
+    from .raid_tank import _school
+    schools = _school(raw)
     actors = {int(a["id"]): a for a in report["masterData"]["actors"]}
 
     # ------------------------------------------------------------ состав
@@ -548,7 +564,8 @@ def analyze_raid(raw: dict, avoidable: set | None = None) -> dict:
         occ = _occurrences(hits_by_ab[ab]) or sorted(boss_cast_times.get(ab, []))
         top = sorted(((pid, d, h) for pid, (d, h) in per.items() if pid not in tanks), key=lambda x: -x[1])[:3]
         abilities.append({
-            "id": ab, "name": nm(ab), "category": cat, "total": round(tot), "share_total": tot / total_taken,
+            "id": ab, "name": nm(ab), "category": cat, "damage_type": school_name(schools.get(ab)),
+            "total": round(tot), "share_total": tot / total_taken,
             "hits": sum(h for _, h in per.values()), "players_hit": len(per), "share_hit": share_hit,
             "coverage": coverage,
             "tank_share": tank_share, "mean_nt": mean_nt, "median_nt": med_nt, "occurrences": [_r(t) for t in occ],

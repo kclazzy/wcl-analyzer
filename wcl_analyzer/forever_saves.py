@@ -4,6 +4,10 @@
 составу, таланты — когда их применение видно в логе или в киллах топа.
 """
 
+from .damage_schools import school_name
+from .game_data import eligible_raid_cooldown
+
+
 # id: (класс, английское название, русское название, откат, базовая способность)
 SAVES = {
     871: ("Warrior", "Shield Wall", "Глухая оборона", 900, True),
@@ -34,27 +38,25 @@ CAST_ALIASES = {
     45438: 11958,
     11426: 13033, 13031: 13033, 13032: 13033,
 }
-CAST_IDS = frozenset(SAVES.keys() | CAST_ALIASES.keys())
+CAST_IDS = frozenset(spell for spell in SAVES.keys() | CAST_ALIASES.keys()
+                     if eligible_raid_cooldown(SAVES[CAST_ALIASES.get(spell, spell)][3]))
 
 # Верхняя граница действия ауры. Снятие или расход щита может завершить её раньше.
 BUFF_DURATIONS = {871: 12, 12975: 20, 1020: 12, 19263: 10, 5277: 15,
                   11958: 10, 13033: 60, 22812: 15}
-BUFF_IDS = frozenset(BUFF_DURATIONS.keys() | {i for i, sid in CAST_ALIASES.items() if sid in BUFF_DURATIONS})
+BUFF_IDS = frozenset(spell for spell in CAST_IDS if CAST_ALIASES.get(spell, spell) in BUFF_DURATIONS)
 
 RESIST_FLASK = 17629  # аура Flask of Chromatic Resistance
 RESIST_FLASK_ITEM = 13513
-_DAMAGE_SCHOOLS = {1: "Физический", 2: "Свет", 4: "Огонь", 8: "Природа",
-                   16: "Лёд", 32: "Тьма", 64: "Тайная магия"}
-_SCHOOL_MASK = sum(_DAMAGE_SCHOOLS)
 
 
 def resist_flask_hint(school: int | None) -> dict:
     """Подсказка по школе из лога. Возможность сопротивления зависит от самой механики."""
     from .wowhead import forever_item_url
 
-    if not school or school & ~_SCHOOL_MASK:
+    label = school_name(school)
+    if label is None:
         return {"school": "Школа неизвестна", "text": "Применимость настоя по логу неизвестна", "url": None}
-    label = " / ".join(name for bit, name in _DAMAGE_SCHOOLS.items() if school & bit)
     if school == 1:
         return {"school": label, "text": "Настой сопротивления не защищает от физического урона", "url": None}
     conditional = school == 2 or school.bit_count() > 1

@@ -20,9 +20,9 @@ def _norm(s) -> str:
 def candidates(cls: str, spec: str, site: str = "www") -> list[tuple]:
     """Рейдовые кулдауны спека из таблицы игровых данных: [(id, название, откат, основной)]."""
     if site == "forever":
-        from .forever_saves import SAVES
+        from .forever_saves import SAVES, CAST_IDS
         return [(sid, ru, cd, core, en) for sid, (owner, en, ru, cd, core) in SAVES.items()
-                if _norm(owner) == _norm(cls)]
+                if sid in CAST_IDS and _norm(owner) == _norm(cls)]
     c, s = _norm(cls), _norm(spec)
     return [(int(x["id"]), x["name"], float(x["cd"]), bool(x.get("core")), x.get("en") or x["name"])
             for x in game_data.raid_cds()
@@ -117,7 +117,7 @@ def roster_cds(raw: dict, R: dict, talent_data=None) -> list[dict]:
                 continue
             real_cd = cd
             if site != "forever":
-                gaps = [b - a for a, b in zip(ts, ts[1:]) if b - a > 20]
+                gaps = [b - a for a, b in zip(ts, ts[1:]) if game_data.eligible_raid_cooldown(b - a)]
                 real_cd = round(min([cd] + gaps), 1)
             out.append({"pid": p["id"], "player": p["name"], "role": p["role"], "cls": p["cls"], "spec": p["spec"],
                         "id": sid, "name": pressed_names.get((p["id"], sid)) or names.get(sid) or (name_en if latin else name_ru), "cd": real_cd, "used": len(ts),

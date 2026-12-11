@@ -384,7 +384,7 @@ def make_plan(X: dict, ref: dict, late: list[dict], names: dict, phases: list[di
     pool = X.get("roster_cds")
     if pool or (personal and pool is not None):
         for c in pool:
-            if personal and c.get("conditional"):
+            if not game_data.eligible_raid_cooldown(c["cd"]) or (personal and c.get("conditional")):
                 continue
             cds[(c["pid"], c["id"])] = {"player": c["player"], "name": c["name"], "id": c["id"], "cd": float(c["cd"]),
                                         "cls": c.get("cls") or ""}
@@ -397,10 +397,12 @@ def make_plan(X: dict, ref: dict, late: list[dict], names: dict, phases: list[di
             ts.sort()
             gaps = [b - a for a, b in zip(ts, ts[1:])]
             known = game_data.cooldown(key[1])
-            seen = min(gaps) if gaps else None
+            seen = min((gap for gap in gaps if game_data.eligible_raid_cooldown(gap)), default=None)
             cds[key]["cd"] = min(v for v in (known, seen) if v) if (known or seen) else DEFAULT_CD_S
             if personal and key[1] in SAVES:
                 cds[key]["cd"] = SAVES[key[1]][3]
+            if not game_data.eligible_raid_cooldown(cds[key]["cd"]):
+                del cds[key]
     find = resolver(ref, ref_ph)
     my_pk = _phase_keys(X.get("spikes", []))
     events = [{"t": s.get("peak_t", s["t"]), "mechanic": f"«{s['ability']}» №{s.get('k', 1)}", "key": (s.get("ability_id"), s.get("k", 1)),

@@ -438,7 +438,7 @@ def _players(wb, R, demo):
 # -------------------------------------------------------------- Механики
 def _mechanics(wb, R, demo):
     s = Sheet(wb, "Механики", demo, {"A": 22, "B": 15, "C": 14, "D": 11, "E": 11, "F": 12, "G": 12, "H": 12,
-                                     "I": 46})
+                                     "I": 46, "J": 21})
     s.title("Урон от механик босса",
             "По всему рейду — за одно применение задевает больше 60% рейда; По танкам — 70%+ урона по танкам; "
             "Выборочно — остальное. Выборочный урон бывает и избегаемым, и назначенным: проверьте механику.")
@@ -446,10 +446,11 @@ def _mechanics(wb, R, demo):
     for a in R["abilities"]:
         top = ", ".join(f"{t['name']} ({t['ratio']:.1f}×)" if t["ratio"] else t["name"] for t in a["top"])
         rows.append([a["name"], a["category"], a["total"], a["share_total"], a["hits"], a["players_hit"],
-                     a["coverage"], a["tank_share"], top if a["category"] != "По танкам" else "—"])
-    s.table(["Способность", "Тип", "Урон всего", "Доля урона", "Попаданий", "Игроков задето",
-             "Охват за применение", "Доля по танкам", "Больше всех получили (× среднего)"], rows,
-            [None, None, F_INT, F_PCT, F_INT, F_INT, F_PCT, F_PCT, None])
+                     a["coverage"], a["tank_share"], top if a["category"] != "По танкам" else "—",
+                     a.get("damage_type") or "Неизвестен"])
+    s.table(["Способность", "Тип механики", "Урон всего", "Доля урона", "Попаданий", "Игроков задето",
+             "Охват за применение", "Доля по танкам", "Больше всех получили (× среднего)", "Вид урона"], rows,
+            [None, None, F_INT, F_PCT, F_INT, F_INT, F_PCT, F_PCT, None, None])
 
     H = R["heatmap"]
     if H["abilities"]:

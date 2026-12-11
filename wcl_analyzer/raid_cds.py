@@ -121,6 +121,7 @@ def roster_cds(raw: dict, R: dict, talent_data=None) -> list[dict]:
                 real_cd = round(min([cd] + gaps), 1)
             out.append({"pid": p["id"], "player": p["name"], "role": p["role"], "cls": p["cls"], "spec": p["spec"],
                         "id": sid, "name": pressed_names.get((p["id"], sid)) or names.get(sid) or (name_en if latin else name_ru), "cd": real_cd, "used": len(ts),
-                        "max_uses": int(dur // real_cd) + 1 if dur else None, "source": source})
+                        "max_uses": int(dur // real_cd) + 1 if dur else None, "source": source,
+                        "scope": "personal" if site == "forever" else game_data.scope(sid)})
     out.sort(key=lambda c: (c["role"] != "Лекарь", c["player"], -c["cd"]))
     return out

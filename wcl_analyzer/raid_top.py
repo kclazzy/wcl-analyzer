@@ -295,8 +295,12 @@ def compare_with_top(R: dict, kills: list[dict]) -> dict | None:
     tot = sum(r["observed"] for r in ref.values())
     top_cover = (sum(r["covered"] for r in ref.values()) / tot) if tot else None
     plan = make_plan(X, ref, late, names, R["info"].get("phases"), ref_ph)
-    marks = [{"t": median(r["times"]), "name": ", ".join(names.get(i, f"#{i}") for i, _ in r["cds"].most_common(2))}
-             for r in ref.values() if (_coverage_share(r) or 0) >= 0.5]
+    marks = []
+    for r in ref.values():
+        if (_coverage_share(r) or 0) >= 0.5:
+            ids = [sid for sid, _ in r["cds"].most_common() if personal or game_data.scope(sid) == "raid"]
+            marks.append({"t": median(r["times"]),
+                          "name": ", ".join(names.get(sid, f"#{sid}") for sid in ids[:2])})
     return {"kills": [{"guild": k["guild"], "duration": _fmt_t(k["duration"]),
                        "url": f"{k.get('site_url') or 'https://www.warcraftlogs.com'}/reports/{k['code']}#fight={k['fight']}"}
                       for k in kills],
@@ -601,7 +605,7 @@ def make_plan(X: dict, ref: dict, late: list[dict], names: dict, phases: list[di
     for row in plan:
         event = row["_event"]
         at = max(0.0, event["t"] - PRESS_LEAD_S)
-        spare = [k for k in cds if k not in row["_keys"] and free(k, at)
+        spare = [k for k in raid_keys if k not in row["_keys"] and free(k, at)
                  and (not personal or can_assign(k[1], k[0], event))]
         busy = {cds[k]["player"] for k in row["_keys"]}  # сначала — другие игроки, не те, кто уже жмёт
         spare.sort(key=lambda k: (cds[k]["player"] in busy, -game_data.power(k[1]), cds[k]["cd"]))

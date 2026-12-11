@@ -1690,22 +1690,22 @@ function renderRaidPeaks(P, el){
     ${V ? `<div class="box"><h3>Пики урона: что нажал ваш рейд и что жмёт топ</h3>
       <p class="sub">Пики сопоставлены по механике и её номеру. Лучшие киллы${V.difficulty?` той же сложности (${esc(V.difficulty)})`:""}: ${V.kills.map(k=>`<a href="${esc(k.url)}" target="_blank" rel="noopener">${esc(k.guild)}</a> (${esc(k.duration)})`).join(", ")}.
       ${forever ? "Подтверждён активный личный сейв на цели" : "Кулдауном закрыто"}: у топа ${pct(V.top_cover,0)}, у вашего рейда ${pct(V.my_cover,0)}.</p>` +
-      (forever ? "" : `<p class="sub"><span class="tag k-spell">на рейд</span> — действует сразу на всех: гимн, тотем, барьер, ободряющий клич.
-        <span class="tag k-trinket">на себя</span> — бафф лекаря, который усиливает его исцеление: Апофеоз, Перерождение, Древо Жизни.</p>`) +
+      (forever ? "" : `<p class="sub"><span class="tag k-spell">на рейд</span> — лечит группу или рейд либо снижает получаемый ими урон.
+        <span class="tag k-trinket">усиление лечения</span> — учитывается отдельно.</p>`) +
       table(["Когда","Пик","Ваш рейд нажал",forever ? "Топ: доля киллов с сейвом" : "У топа закрыт", forever ? "Личные сейвы топа" : "Чем закрывает топ"], V.rows.map(r=>[r.time, esc(r.mechanic),
         r.my==null ? '<span style="color:var(--muted)">не дошли</span>' : r.coverage_known === false ? "нет данных об аурах" : scopeCell(r.my_raid!==undefined ? r.my_raid : r.my, r.my_self||[], true, forever),
         r.top_share==null ? "—" : pct(r.top_share,0),
-        r.top_raid!==undefined ? scopeCell(r.top_raid, r.top_self||[], false) : esc((r.top_cds||[]).join(", ")||"—")]),
+        r.top_raid!==undefined ? scopeCell(r.top_raid, r.top_self||[], false, forever) : esc((r.top_cds||[]).join(", ")||"—")]),
         {num:[3], cls:"wide", flag:i=>{const r=V.rows[i]; return r.coverage_known !== false && r.my!=null && !(forever ? r.my : (r.my_raid ?? r.my)).length && (r.top_share||0)>=0.5;}}) + "</div>" : ""}
     ${box(TP ? `Самые тяжёлые моменты боя ${TP.guild}` : "Самые тяжёлые моменты вашего боя", (forever ? "5 секунд с наибольшим уроном. Сейв подтверждён, если его аура действовала на цель во время удара." : "5 секунд с наибольшим уроном по рейду, по ходу боя. Кулдаун засчитан, если нажат за 8 с до момента или во время него.")
         + (!forever && (X.heaviest_mrt||[]).length ? " Заметка MRT с этими нажатиями (сейвы рейда и кулдауны лекарей, у каждой строки — время первого нажатия) — здесь, если она подробнее плана сейвов." : ""),
-      table(["Когда","Урон за 5 с","Доля боя","Механики",forever ? "Активные личные сейвы" : "Нажатые рейдовые кулдауны"], H.map(h=>[h.time, num(h.damage), pct(h.share,0), esc(h.abilities.join(", ")),
+      table(["Когда","Урон за 5 с","Доля боя","Механики",forever ? "Активные личные сейвы" : "Сейвы и усиления лечения"], H.map(h=>[h.time, num(h.damage), pct(h.share,0), esc(h.abilities.join(", ")),
         h.cds.length?esc([...new Set(h.cds)].join(", ")):forever?"нет подтверждения":'<span class="worse">ничего</span>']), {num:[1,2], empty:"Нет данных об уроне.", flag:i=>!H[i].cds.length})
       + (heavyWins || !PL.length ? mrtBlock(HM, HT, {label: "Скопировать для MRT", hint: forever ? "Личные сейвы игроков по времени." : "Одна заметка с кулдаунами по времени."})
          : nHeavy ? where("План сейвов на следующий пулл", nPlan) : ""))}
-    ${(X.roster_cds||[]).length ? box(forever ? "Личные сейвы состава" : "Рейдовые кулдауны состава", "У кого какой кулдаун есть и сколько раз его можно нажать за бой. Красным — ни разу не нажат.",
+    ${(X.roster_cds||[]).length ? box(forever ? "Личные сейвы состава" : "Кулдауны состава", "У кого какой кулдаун есть и сколько раз его можно нажать за бой. Красным — ни разу не нажат.",
       table(["Игрок","Кулдаун","Откат","Нажато","Можно за бой","Откуда известно"], X.roster_cds.map(c=>[`${esc(c.player)} <span style="color:var(--muted);font-size:13.5px">${esc(who(c.cls, c.spec))}</span>`,
-        esc(c.name), mmss(c.cd).replace(/,0$/,""), num(c.used), c.max_uses==null?"—":num(c.max_uses), esc(c.source)]), {num:[2,3,4], flag:i=>!X.roster_cds[i].used})) : ""}`;
+        esc(c.name) + (c.scope === "self" ? ' <span class="tag k-trinket">усиление лечения</span>' : ""), mmss(c.cd).replace(/,0$/,""), num(c.used), c.max_uses==null?"—":num(c.max_uses), esc(c.source)]), {num:[2,3,4], flag:i=>!X.roster_cds[i].used})) : ""}`;
   raidDamageChart(P);
 }
 
@@ -1713,7 +1713,7 @@ function renderRaidPeaks(P, el){
 function scopeCell(raid, self, mine, forever = false){
   const line = (tag, cls, lst) => lst.length ? `<div style="margin:2px 0"><span class="tag ${cls}">${tag}</span> ${esc(lst.join(", "))}</div>` : "";
   if (!raid.length && !self.length) return mine ? '<span class="worse">ничего</span>' : "—";
-  return line("на рейд", "k-spell", raid) + line("на себя", "k-trinket", self)
+  return line("на рейд", "k-spell", raid) + line(forever ? "личный сейв" : "усиление лечения", "k-trinket", self)
     + (mine && !raid.length && !forever ? '<div class="worse" style="font-size:13.5px">на весь рейд — ничего</div>' : "");
 }
 
@@ -1806,7 +1806,7 @@ function planRows(plan){
           + (p.cooldown ? `<span style="color:var(--muted);font-size:13.5px"> · откат ${esc(p.cooldown)}, снова готов в ${esc(p.ready)}</span>` : "") + "</div>").join("")
         : r.unknown_targets ? '<span class="hint">Цели неизвестны — личный сейв по фактической цели</span>' : '<span class="worse">нет свободного кулдауна</span>')
       + (!picks.some(p=>p.like_top) && r.top ? `<div style="font-size:13.5px;color:var(--muted)">у топа здесь: ${esc(r.top)}</div>` : "")
-      + ((r.heal_picks||[]).length ? r.heal_picks.map(p => `<div style="margin-top:3px"><span class="tag k-trinket">лекарь</span> <b>${esc(p.cd)}</b> — ${esc(p.player)}`
+      + ((r.heal_picks||[]).length ? r.heal_picks.map(p => `<div style="margin-top:3px"><span class="tag k-trinket">усиление лечения</span> <b>${esc(p.cd)}</b> — ${esc(p.player)}`
           + `<span style="color:var(--muted);font-size:13.5px"> · нажать в ${esc(p.at)}, откат ${esc(p.cooldown)}</span></div>`).join("") : "")
       + ((r.spare||[]).length ? `<div style="font-size:13.5px;color:var(--muted);margin-top:3px">Запасные, откатаны к этому моменту: ${r.spare.map(x=>`${spellLink(x.cd, x.url)} — ${esc(x.player)}`).join("; ")}</div>` : "")];
   }), {cls: "plan"});
@@ -1831,7 +1831,7 @@ function raidDamageChart(R){
   if (!T.length) return;
   const maxD = Math.max(...T.map(x=>x.damage), 1);
   const roleC = {"Лекарь":ROLE_C.healer, "Танк":ROLE_C.tank, "DPS":ROLE_C.dps};
-  const cds = X.raid_cds || [], hv = X.heaviest || [];
+  const cds = (X.raid_cds || []).filter(c => X.site === "forever" || c.scope !== "self"), hv = X.heaviest || [];
   chart("cRaidDmg", {data:{datasets:[
       {type:"line", label:"Урон по рейду за 5 с", data:T.map(x=>({x:x.t+2.5, y:x.damage, a:x.ability})), borderColor:C.top,
        backgroundColor:"rgba(31,138,126,.18)", fill:true, tension:0, pointRadius:0, borderWidth:2, order:3},
@@ -2012,9 +2012,9 @@ function renderRosterPlan(R){
     ${(R.heaviest||[]).length ? box(`Самые тяжёлые моменты образца (${esc(I.base.guild)})`, "5 секунд с наибольшим уроном по рейду у образца — и что на них нажала эта гильдия.",
       table(["Когда","Урон за 5 с","Механики","Что нажали"], R.heaviest.map(h => [h.time, num(h.damage), esc((h.abilities||[]).join(", ")),
         h.cds.length ? esc([...new Set(h.cds)].join(", ")) : '<span class="worse">ничего</span>']), {num:[1]})) : ""}
-    ${box(forever ? "Личные сейвы состава" : "Рейдовые кулдауны состава", forever ? "Условные сейвы из киллов топа требуют подтверждения таланта. В заметку MRT попадают доступные сейвы." : "Талантов в экспорте нет: основные кулдауны — по классу и спеку, кулдауны-таланты — если их жмут лучшие гильдии на этом боссе. Если у игрока другой талант — поменяйте строку в заметке.",
+    ${box(forever ? "Личные сейвы состава" : "Кулдауны состава", forever ? "Условные сейвы из киллов топа требуют подтверждения таланта. В заметку MRT попадают доступные сейвы." : "Талантов в экспорте нет: основные кулдауны — по классу и спеку, кулдауны-таланты — если их жмут лучшие гильдии на этом боссе. Если у игрока другой талант — поменяйте строку в заметке.",
       table(["Игрок","Кулдауны"], Object.entries(byPlayer).map(([p, cs]) => [`${esc(p)} <span style="color:var(--muted);font-size:13.5px">${esc(who(cs[0].cls, cs[0].spec))}</span>`,
-        cs.map(c => `${esc(c.name)} <span style="color:var(--muted);font-size:13.5px">· откат ${mmss(c.cd).replace(/,0$/,"")} · ${esc(c.source)}</span>`).join("<br>")]))
+        cs.map(c => `${esc(c.name)}${c.scope === "self" ? ' <span class="tag k-trinket">усиление лечения</span>' : ""} <span style="color:var(--muted);font-size:13.5px">· откат ${mmss(c.cd).replace(/,0$/,"")} · ${esc(c.source)}</span>`).join("<br>")]))
       + ((R.players||[]).filter(p => !byPlayer[p.name]).length ? `<p class="hint">${forever ? "Личные сейвы не определены" : "Без рейдовых кулдаунов"}: ${R.players.filter(p => !byPlayer[p.name]).map(p => esc(p.name)).join(", ")}.</p>` : ""))}
     ${box("Киллы топа, на которые опирается план", "", `<ul class="lines">${(R.kills||[]).map(k => `<li><a href="${esc(k.url)}" target="_blank" rel="noopener">${esc(k.guild)}</a> — ${esc(k.duration)}</li>`).join("")}</ul>`)}`;
   el.hidden = false;

@@ -159,6 +159,7 @@ def roster_cooldowns(players: list[dict], duration: float, top_use: dict | None 
             out.append({"pid": i + 1, "player": p["name"], "role": p["role"], "cls": p["cls"], "spec": p["spec"],
                         "id": sid, "name": name, "cd": cd, "used": 0,
                         "max_uses": int(duration // cd) + 1 if duration else None, "source": source,
+                        "scope": "personal" if site == "forever" else game_data.scope(sid),
                         **({"conditional": sid in TALENT_SPECS} if site == "forever" else {})})
     out.sort(key=lambda c: (c["role"] != "Лекарь", c["player"], -c["cd"]))
     return out

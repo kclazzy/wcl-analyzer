@@ -262,7 +262,7 @@ def _brief(wb, R, demo):
 # ---------------------------------------------------------- Урон по рейду
 def _damage(wb, R, demo):
     X = R.get("extras") or {}
-    cd_label = "Личные сейвы" if X.get("site") == "forever" else "Рейдовые кулдауны"
+    cd_label = "Личные сейвы" if X.get("site") == "forever" else "Сейвы и усиления лечения"
     T = X.get("damage_timeline") or []
     if not T:
         return
@@ -687,9 +687,9 @@ def _vs_top(wb, R, demo):
         s.table(["Время боя", "Гильдия", "Ссылка"], [[k["duration"], k["guild"], k["url"]] for k in V["kills"]],
                 links={2: lambda i: V["kills"][i]["url"]})
     if X.get("roster_cds"):
-        s.section("Личные сейвы состава" if forever else "Рейдовые кулдауны состава", "Кулдауны игроков: откат, сколько раз нажат, сколько можно за бой.")
+        s.section("Личные сейвы состава" if forever else "Кулдауны состава", "Кулдауны игроков: откат, сколько раз нажат, сколько можно за бой.")
         s.table(["Игрок", "Кулдаун", "Откуда известно", "Откат, с", "Нажато / можно за бой"],
-                [[c["player"], c["name"], c["source"], _v(c["cd"], 0), f"{c['used']} / {c['max_uses'] or '—'}"]
+                [[c["player"], (c["name"] + " (усиление лечения)" if c.get("scope") == "self" else c["name"]), c["source"], _v(c["cd"], 0), f"{c['used']} / {c['max_uses'] or '—'}"]
                  for c in X["roster_cds"]])
     if T.get("rows"):
         s.section("От чего умирает рейд по пуллам", "Смерти до конца вайпа; последние 15 с вайпа не считаются.")
@@ -777,10 +777,10 @@ def write_roster_plan_workbook(R: dict, path: str | Path, wb=None) -> Path:
         for line in R["mrt"].split("\n"):
             s.cell(s.row, 1, line)
             s.row += 1
-    s.section("Личные сейвы состава" if I.get("site") == "forever" else "Рейдовые кулдауны состава",
+    s.section("Личные сейвы состава" if I.get("site") == "forever" else "Кулдауны состава",
               "Условные сейвы требуют подтверждения таланта у игрока." if I.get("site") == "forever" else "По классу и спеку; таланты в экспорте не видны: основные кулдауны спека, а таланты — если их жмут лучшие гильдии (колонка «Почему»).")
     s.table(["Игрок", "Кулдаун", "Роль", "Откат, с", "Почему"],
-            [[c["player"], c["name"], c["role"], _v(c["cd"], 0), c["source"]] for c in R["roster_cds"]])
+            [[c["player"], (c["name"] + " (усиление лечения)" if c.get("scope") == "self" else c["name"]), c["role"], _v(c["cd"], 0), c["source"]] for c in R["roster_cds"]])
     s.section("Киллы топа, на которые опирается план")
     s.table(["Время боя", "Гильдия", "Ссылка"], [[k["duration"], k["guild"], k["url"]] for k in R["kills"]],
             links={2: lambda i: R["kills"][i]["url"]})

@@ -1,5 +1,5 @@
 {
- "version": 8,
+ "version": 9,
  "_about": "Игровые данные, которые меняются с патчами. Программа берёт этот файл из репозитория (main), если доступен, иначе — копию из сборки. Правка здесь не требует пересборки APK и .exe.",
  "raid_cds": [
   {
@@ -96,7 +96,7 @@
    "cd": 120,
    "core": true,
    "power": 2,
-   "scope": "raid"
+   "scope": "self"
   },
   {
    "class": "Shaman",
@@ -133,17 +133,6 @@
   },
   {
    "class": "Shaman",
-   "spec": "Restoration",
-   "id": 207399,
-   "name": "Тотем защиты предков",
-   "en": "Ancestral Protection Totem",
-   "cd": 300,
-   "core": false,
-   "power": 2,
-   "scope": "raid"
-  },
-  {
-   "class": "Shaman",
    "spec": "Elemental",
    "id": 108281,
    "name": "Наставления предков",
@@ -151,7 +140,7 @@
    "cd": 120,
    "core": false,
    "power": 1,
-   "scope": "raid"
+   "scope": "self"
   },
   {
    "class": "Shaman",
@@ -162,7 +151,7 @@
    "cd": 120,
    "core": false,
    "power": 1,
-   "scope": "raid"
+   "scope": "self"
   },
   {
    "class": "Druid",
@@ -195,7 +184,7 @@
    "cd": 90,
    "core": false,
    "power": 1,
-   "scope": "raid"
+   "scope": "self"
   },
   {
    "class": "Druid",

@@ -341,6 +341,15 @@ def test_minimum_cooldown_and_damage_school():
         assert any(row[0] == "Волна стихий" and row[-1] == "Огонь / Лёд" for row in sheet.values)
 
 
+def test_raid_scope_is_group_healing_or_mitigation():
+    from wcl_analyzer import game_data
+
+    assert game_data.scope(108280) == "raid"  # Healing Tide Totem
+    assert game_data.scope(15286) == "self"  # Vampiric Embrace heals one ally per proc
+    assert game_data.scope(108281) == "self"  # Ancestral Guidance converts damage/healing to targeted heals
+    assert 207399 not in game_data.cd_ids()  # Ancestral Protection Totem grants health and a resurrection
+
+
 if __name__ == "__main__":
     test_forever_saves()
     test_identical_personal_saves()
@@ -357,4 +366,5 @@ if __name__ == "__main__":
     test_self_healing_does_not_count_as_raid_coverage()
     test_flask_hint_by_damage_school()
     test_minimum_cooldown_and_damage_school()
+    test_raid_scope_is_group_healing_or_mitigation()
     print("OK WoW Forever: личные сейвы, настой на пулле, MRT, Excel и несколько игроков одного класса")

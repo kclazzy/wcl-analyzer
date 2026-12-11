@@ -1,5 +1,5 @@
 {
- "version": 10,
+ "version": 11,
  "_about": "Игровые данные, которые меняются с патчами. Программа берёт этот файл из репозитория (main), если доступен, иначе — копию из сборки. Правка здесь не требует пересборки APK и .exe.",
  "raid_cds": [
   {
@@ -25,7 +25,8 @@
    "cd": 720,
    "core": false,
    "power": 2,
-   "scope": "raid"
+   "scope": "raid",
+   "observed_only": true
   },
   {
    "class": "Priest",
@@ -74,18 +75,20 @@
    "cd": 90,
    "core": true,
    "power": 2,
-   "scope": "self"
+   "scope": "self",
+   "observed_only": true
   },
   {
    "class": "Priest",
    "spec": "Discipline",
-   "id": 246287,
+   "id": 472433,
    "name": "Евангелизм",
    "en": "Evangelism",
    "cd": 90,
    "core": false,
    "power": 2,
-   "scope": "self"
+   "scope": "raid",
+   "strict_id": true
   },
   {
    "class": "Priest",
@@ -140,7 +143,8 @@
    "cd": 120,
    "core": false,
    "power": 1,
-   "scope": "raid"
+   "scope": "raid",
+   "observed_only": true
   },
   {
    "class": "Shaman",
@@ -151,7 +155,8 @@
    "cd": 120,
    "core": false,
    "power": 1,
-   "scope": "raid"
+   "scope": "raid",
+   "observed_only": true
   },
   {
    "class": "Druid",
@@ -173,17 +178,6 @@
    "cd": 180,
    "core": false,
    "power": 2,
-   "scope": "self"
-  },
-  {
-   "class": "Druid",
-   "spec": "Restoration",
-   "id": 197721,
-   "name": "Расцвет",
-   "en": "Flourish",
-   "cd": 90,
-   "core": false,
-   "power": 1,
    "scope": "self"
   },
   {
@@ -217,21 +211,12 @@
    "id": 216331,
    "name": "Воин Света",
    "en": "Avenging Crusader",
-   "cd": 120,
+   "cd": 60,
    "core": false,
    "power": 2,
-   "scope": "self"
-  },
-  {
-   "class": "Paladin",
-   "spec": "Holy",
-   "id": 200652,
-   "name": "Избавление Тира",
-   "en": "Tyr's Deliverance",
-   "cd": 90,
-   "core": false,
-   "power": 2,
-   "scope": "raid"
+   "scope": "self",
+   "observed_only": true,
+   "strict_id": true
   },
   {
    "class": "Monk",
@@ -359,10 +344,14 @@
    "id": 51052,
    "name": "Зона антимагии",
    "en": "Anti-Magic Zone",
-   "cd": 120,
+   "cd": 240,
    "core": true,
    "power": 2,
-   "scope": "raid"
+   "scope": "raid",
+   "cd_talent": {
+    "spell": 374383,
+    "cd": 180
+   }
   },
   {
    "class": "DemonHunter",
@@ -405,8 +394,9 @@
    "id": 47568,
    "name": "Усиление рунического оружия",
    "en": "Empower Rune Weapon",
-   "cd": 120,
-   "kind": "burst"
+   "cd": 30,
+   "kind": "burst",
+   "charges": 2
   },
   {
    "class": "DeathKnight",
@@ -1585,7 +1575,7 @@
    "id": 2139,
    "en": "Counterspell",
    "name": "Антимагия",
-   "cd": 24,
+   "cd": 25,
    "specs": []
   },
   {
@@ -1632,7 +1622,7 @@
    "id": 15487,
    "en": "Silence",
    "name": "Безмолвие",
-   "cd": 45,
+   "cd": 30,
    "specs": [
     "Shadow"
    ]
@@ -1642,7 +1632,7 @@
    "id": 351338,
    "en": "Quell",
    "name": "Подавление",
-   "cd": 40,
+   "cd": 20,
    "specs": [
     "Devastation",
     "Augmentation"

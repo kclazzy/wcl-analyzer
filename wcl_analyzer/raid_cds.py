@@ -100,8 +100,11 @@ def roster_cds(raw: dict, R: dict, talent_data=None) -> list[dict]:
         tk = taken.get(p["id"]) if taken is not None else None
         for sid, name_ru, cd, core, name_en in candidates(p["cls"], p["spec"], site):
             ts = sorted(pressed.get((p["id"], sid), []))
+            options = game_data.raid_cd_options(sid) if site != "forever" else {}
             if ts:
                 source = f"нажимал в бою: {len(ts)}"
+            elif options.get("observed_only"):
+                continue
             elif tk is not None and sid in tk[1]:
                 if sid not in tk[0]:
                     continue  # это талант, и он не взят
@@ -116,7 +119,11 @@ def roster_cds(raw: dict, R: dict, talent_data=None) -> list[dict]:
             else:
                 continue
             real_cd = cd
-            if site != "forever":
+            talent_cd = options.get("cd_talent")
+            if talent_cd:
+                if tk is not None and talent_cd["spell"] in tk[0]:
+                    real_cd = float(talent_cd["cd"])
+            elif site != "forever":
                 gaps = [b - a for a, b in zip(ts, ts[1:]) if game_data.eligible_raid_cooldown(b - a)]
                 real_cd = round(min([cd] + gaps), 1)
             out.append({"pid": p["id"], "player": p["name"], "role": p["role"], "cls": p["cls"], "spec": p["spec"],

@@ -141,6 +141,8 @@ def roster_cooldowns(players: list[dict], duration: float, top_use: dict | None 
     for i, p in enumerate(players):
         got = {}
         for sid, name, cd, core, _en in candidates(p["cls"], p["spec"], site):
+            if site != "forever" and game_data.raid_cd_options(sid).get("observed_only"):
+                continue
             if core:
                 got[sid] = (name, cd, "обычно есть у спека")
             elif n_kills and top_use.get(sid, 0) >= max(1, n_kills / 2):

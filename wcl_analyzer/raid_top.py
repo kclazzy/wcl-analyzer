@@ -404,7 +404,9 @@ def make_plan(X: dict, ref: dict, late: list[dict], names: dict, phases: list[di
             ts.sort()
             gaps = [b - a for a, b in zip(ts, ts[1:])]
             known = game_data.cooldown(key[1])
-            seen = min((gap for gap in gaps if game_data.eligible_raid_cooldown(gap)), default=None)
+            options = game_data.raid_cd_options(key[1]) if not personal else {}
+            seen = None if options.get("cd_talent") else min(
+                (gap for gap in gaps if game_data.eligible_raid_cooldown(gap)), default=None)
             cds[key]["cd"] = min(v for v in (known, seen) if v) if (known or seen) else DEFAULT_CD_S
             if personal and key[1] in SAVES:
                 cds[key]["cd"] = SAVES[key[1]][3]

@@ -44,7 +44,7 @@ def test_forever_saves():
         pull["difficulty"] = 3
     events = client._gen(fid)
     events["casts"].append({"type": "cast", "sourceID": PID["Игрок"],
-                            "timestamp": fight["startTime"] + 29000, "abilityGameID": 45438})
+                            "timestamp": fight["startTime"] + 29000, "abilityGameID": 11958})
     ev = next(e for e in events["combatant"] if e["sourceID"] == PID["Игрок"])
     ev["auras"] = [{"ability": 17629}]
     ev = next(e for e in events["combatant"] if e["sourceID"] == PID["Брам"])
@@ -374,6 +374,44 @@ def test_damage_tab_spell_links():
                                           for row in comparison["rows"])
 
 
+def test_verified_wowhead_corrections():
+    from wcl_analyzer import game_data
+    from wcl_analyzer.forever_saves import save_id
+    from wcl_analyzer.raid_cds import roster_cds
+
+    raid = {c["id"]: c for c in game_data.raid_cds()}
+    assert 472433 in raid and raid[472433]["scope"] == "raid"
+    assert not {246287, 200652, 197721} & raid.keys()
+    assert raid[216331]["cd"] == 60
+    assert all(raid[sid]["observed_only"] for sid in (108281, 265202, 47536))
+    kicks = {c["id"]: c["cd"] for c in game_data.interrupts()}
+    assert [kicks[sid] for sid in (2139, 351338, 15487)] == [25, 20, 30]
+    rune_weapon = next(c for c in game_data.dps_cds() if c["id"] == 47568)
+    assert (rune_weapon["cd"], rune_weapon["charges"]) == (30, 2)
+    assert save_id(45438) is None and save_id(11958) == 11958
+
+    raw = {"site": "www", "details": {"tanks": [{"id": 1, "name": "Рыцарь", "type": "DeathKnight",
+                                                 "specs": [{"spec": "Blood"}]}]}}
+    result = {"info": {"duration_s": 450}, "extras": {"raid_cds": [
+        {"pid": 1, "id": 51052, "t": 10}, {"pid": 1, "id": 51052, "t": 130}]}}
+    for talents, expected in ((None, 240), ({1: ({374383}, set())}, 180)):
+        with patch("wcl_analyzer.raid_cds._taken_spells", return_value=talents):
+            amz = next(c for c in roster_cds(raw, result) if c["id"] == 51052)
+            assert amz["cd"] == expected, amz
+    focus = [{"name": "Шаман", "cls": "Shaman", "spec": "Elemental", "role": "DPS"}]
+    assert 108281 not in {c["id"] for c in roster_cooldowns(focus, 450, {108281: 3}, 3)}
+
+
+def test_old_remote_spell_catalog_is_ignored():
+    from wcl_analyzer import game_data
+
+    current = game_data.data()
+    older = dict(current, version=current["version"] - 1)
+    with patch("requests.get") as get, patch.object(game_data, "_local_path", return_value=None):
+        get.return_value.json.side_effect = [older, current]
+        assert game_data._fetch_remote() == current
+
+
 if __name__ == "__main__":
     test_forever_saves()
     test_identical_personal_saves()
@@ -392,4 +430,6 @@ if __name__ == "__main__":
     test_minimum_cooldown_and_damage_school()
     test_raid_scope_is_group_healing_or_mitigation()
     test_damage_tab_spell_links()
+    test_verified_wowhead_corrections()
+    test_old_remote_spell_catalog_is_ignored()
     print("OK WoW Forever: личные сейвы, настой на пулле, MRT, Excel и несколько игроков одного класса")

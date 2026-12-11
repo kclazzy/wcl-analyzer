@@ -35,7 +35,6 @@ def can_assign(spell_id: int, player_id: int, event: dict) -> bool:
 # Ранги и альтернативные ID обозначают одну способность.
 CAST_ALIASES = {
     642: 1020,
-    45438: 11958,
     11426: 13033, 13031: 13033, 13032: 13033,
 }
 CAST_IDS = frozenset(spell for spell in SAVES.keys() | CAST_ALIASES.keys()

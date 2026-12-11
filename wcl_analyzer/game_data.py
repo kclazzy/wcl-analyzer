@@ -48,17 +48,18 @@ def _fetch_remote() -> dict | None:
             r = requests.get(url, timeout=5)
             r.raise_for_status()
             d = r.json()
+            if not _valid(d) or int(d.get("version") or 0) < int((_DATA or {}).get("version") or 0):
+                continue
         except Exception:  # noqa: BLE001
             continue
-        if _valid(d):
-            local = _local_path()
-            if local and SAVE["enabled"]:
-                try:
-                    local.parent.mkdir(parents=True, exist_ok=True)
-                    local.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
-                except OSError:
-                    pass
-            return d
+        local = _local_path()
+        if local and SAVE["enabled"]:
+            try:
+                local.parent.mkdir(parents=True, exist_ok=True)
+                local.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
+            except OSError:
+                pass
+        return d
     return None
 
 
@@ -221,11 +222,17 @@ def _cast_index():
     return by_id, by_name
 
 
+def raid_cd_options(spell_id: int) -> dict:
+    by_id, _ = _memo("cast_index", _cast_index)
+    return next(iter(by_id.get(spell_id, ())), {})
+
+
 def cast_cooldown(spell_id: int, name: str, cls: str, spec: str) -> dict | None:
     """Сверяет ID или точное имя с классом и известным спеком игрока."""
     by_id, by_name = _memo("cast_index", _cast_index)
     choices = (by_id.get(spell_id) or by_name.get(name.strip().casefold(), []))
-    matching = [c for c in choices if (not c.get("class") or not cls or _key(c["class"]) == _key(cls))
+    matching = [c for c in choices if (not c.get("strict_id") or int(c["id"]) == spell_id)
+                and (not c.get("class") or not cls or _key(c["class"]) == _key(cls))
                 and (not c.get("spec") or not spec or _key(c["spec"]) == _key(spec))]
     if len({int(c["id"]) for c in matching}) == 1:
         return matching[0]

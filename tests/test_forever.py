@@ -322,6 +322,7 @@ def test_minimum_cooldown_and_damage_school():
                      "abilityGameID": sid} for sid in (13033, 11958)]
     result = analyze_raid(raw)
     assert [(a["id"], a["damage_type"]) for a in result["abilities"]] == [(999112, "Огонь / Лёд")]
+    assert result["abilities"][0]["url"] == "https://www.wowhead.com/forever/ru/spell=999112"
     assert [s["ability_id"] for s in result["extras"]["spikes"]] == [999112]
     assert [c["id"] for c in result["extras"]["raid_cds"]] == [11958]
     roster = [{"name": "Маг", "cls": "Mage", "spec": "Frost", "role": "DPS"}]
@@ -339,14 +340,16 @@ def test_minimum_cooldown_and_damage_school():
         path = write_raid_workbook(result, Path(directory) / "schools.xlsx")
         sheet = load_workbook(path)["Механики"]
         assert any(row[0] == "Волна стихий" and row[-1] == "Огонь / Лёд" for row in sheet.values)
+        assert any(cell.hyperlink and cell.hyperlink.target == result["abilities"][0]["url"]
+                   for row in sheet.iter_rows() for cell in row if cell.value == "Волна стихий")
 
 
 def test_raid_scope_is_group_healing_or_mitigation():
     from wcl_analyzer import game_data
 
     assert game_data.scope(108280) == "raid"  # Healing Tide Totem
-    assert game_data.scope(15286) == "self"  # Vampiric Embrace heals one ally per proc
-    assert game_data.scope(108281) == "self"  # Ancestral Guidance converts damage/healing to targeted heals
+    assert game_data.scope(15286) == "raid"  # Пользователь включает Vampiric Embrace в рейдовые сейвы.
+    assert game_data.scope(108281) == "raid"  # Как и Ancestral Guidance.
     assert 207399 not in game_data.cd_ids()  # Ancestral Protection Totem grants health and a resurrection
 
 

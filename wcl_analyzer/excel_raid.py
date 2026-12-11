@@ -450,7 +450,8 @@ def _mechanics(wb, R, demo):
                      a.get("damage_type") or "Неизвестен"])
     s.table(["Способность", "Тип механики", "Урон всего", "Доля урона", "Попаданий", "Игроков задето",
              "Охват за применение", "Доля по танкам", "Больше всех получили (× среднего)", "Вид урона"], rows,
-            [None, None, F_INT, F_PCT, F_INT, F_INT, F_PCT, F_PCT, None, None])
+            [None, None, F_INT, F_PCT, F_INT, F_INT, F_PCT, F_PCT, None, None],
+            links={0: lambda i: R["abilities"][i].get("url")})
 
     H = R["heatmap"]
     if H["abilities"]:

@@ -539,6 +539,8 @@ def analyze_raid(raw: dict, avoidable: set | None = None) -> dict:
         if ev.get("type") == "cast":
             boss_cast_times[int(ev.get("abilityGameID", 0))].append(rel(ev))
 
+    from .wowhead import page_url
+    site = raw.get("site", "www")
     abilities = []
     for ab in hits_by_ab:
         per = {pid: taken[pid][ab] for pid in players if ab in taken[pid]}
@@ -565,6 +567,7 @@ def analyze_raid(raw: dict, avoidable: set | None = None) -> dict:
         top = sorted(((pid, d, h) for pid, (d, h) in per.items() if pid not in tanks), key=lambda x: -x[1])[:3]
         abilities.append({
             "id": ab, "name": nm(ab), "category": cat, "damage_type": school_name(schools.get(ab)),
+            "url": page_url(ab, site) if ab > 1 else None,
             "total": round(tot), "share_total": tot / total_taken,
             "hits": sum(h for _, h in per.values()), "players_hit": len(per), "share_hit": share_hit,
             "coverage": coverage,

@@ -317,7 +317,7 @@ def test_minimum_cooldown_and_damage_school():
         {"gameID": 999112, "name": "Волна стихий", "type": 20},
     ]
     raw["taken"] = [{"type": "damage", "timestamp": t, "sourceID": BOSS, "targetID": pid,
-                     "abilityGameID": sid, "amount": 1000000} for sid in (32409, 999111, 999112)]
+                     "abilityGameID": sid, "amount": 1000000} for sid in (32409, 1309636, 999111, 999112)]
     raw["casts"] = [{"type": "cast", "timestamp": t - 1000, "sourceID": pid,
                      "abilityGameID": sid} for sid in (13033, 11958)]
     result = analyze_raid(raw)
@@ -353,6 +353,27 @@ def test_raid_scope_is_group_healing_or_mitigation():
     assert 207399 not in game_data.cd_ids()  # Ancestral Protection Totem grants health and a resurrection
 
 
+def test_damage_tab_spell_links():
+    from wcl_analyzer.raid_top import compare_with_top
+
+    for site, path in (("www", "/ru/"), ("forever", "/forever/ru/")):
+        client = FakeRaidClient()
+        client.site = site
+        result = run_raid(client, DEMO_URL, log=lambda *_: None, talent_data=[], compare_top=False)
+        extras = result["extras"]
+        assert extras["heaviest"]
+        for h in extras["heaviest"]:
+            assert len(h["ability_urls"]) == len(h["abilities"])
+            assert h["ability_urls"][0] == f"https://www.wowhead.com{path}spell={h['ability_id']}"
+        assert extras["plan"] and all(row.get("mechanic_url", "").startswith(f"https://www.wowhead.com{path}spell=")
+                                      for row in extras["plan"])
+        top = [{"spikes": extras["spikes"], "cds": extras["raid_cds"],
+                "guild": "Топ", "duration": 60, "code": "TEST", "fight": 1}]
+        comparison = compare_with_top(result, top)
+        assert comparison["rows"] and all(row.get("mechanic_url", "").startswith(f"https://www.wowhead.com{path}spell=")
+                                          for row in comparison["rows"])
+
+
 if __name__ == "__main__":
     test_forever_saves()
     test_identical_personal_saves()
@@ -370,4 +391,5 @@ if __name__ == "__main__":
     test_flask_hint_by_damage_school()
     test_minimum_cooldown_and_damage_school()
     test_raid_scope_is_group_healing_or_mitigation()
+    test_damage_tab_spell_links()
     print("OK WoW Forever: личные сейвы, настой на пулле, MRT, Excel и несколько игроков одного класса")

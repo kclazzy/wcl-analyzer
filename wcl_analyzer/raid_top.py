@@ -235,7 +235,9 @@ def compare_with_top(R: dict, kills: list[dict]) -> dict | None:
     """Сравнение пиков и кулдаунов вашего боя с лучшими киллами + план на следующий пулл."""
     if not kills:
         return None
+    from .wowhead import mechanic_url
     X = R["extras"]
+    site = X.get("site", "www")
     names: dict = {}
     for k in kills:
         for c in k["cds"]:
@@ -284,6 +286,7 @@ def compare_with_top(R: dict, kills: list[dict]) -> dict | None:
                      "top_time": _fmt_t(t), "_key": key, "_k": key, "my_self": None, "my_raid": None, "after_end": True})
     rows += late
     for row in rows:  # на рейд и на себя (усиление лекаря) — раздельно
+        row["mechanic_url"] = mechanic_url(row["_k"][0], site)
         r = row.pop("_r") if "_r" in row else (ref.get(row.pop("_k", None)) if "_k" in row else None)
         row.pop("_k", None)
         _split_scope(row, r, names, X.get("site") == "forever")
@@ -348,7 +351,7 @@ def make_plan(X: dict, ref: dict, late: list[dict], names: dict, phases: list[di
     phases = phases or []
     personal = X.get("site") == "forever"
     from .forever_saves import SAVES, can_assign, resist_flask_hint
-    from .wowhead import page_url
+    from .wowhead import mechanic_url, page_url
 
     def ph_n(t: float) -> int | None:
         cur = None
@@ -560,12 +563,11 @@ def make_plan(X: dict, ref: dict, late: list[dict], names: dict, phases: list[di
                           "id": cds[k]["id"], "cls": cds[k].get("cls") or game_data.class_of(cds[k]["id"])}
                          for k, at in picks]}
         mech_id = (ev.get("key") or (None,))[0]
+        row["mechanic_url"] = mechanic_url(mech_id, X.get("site", "www"))
         if personal:
             row["resist_flask_hint"] = resist_flask_hint(ev.get("school"))
             if ev.get("targeted") and not ev.get("targets"):
                 row["unknown_targets"] = True
-            if mech_id and mech_id > 1:
-                row["mechanic_url"] = page_url(mech_id, "forever")
             for pick in row["picks"]:
                 pick["url"] = page_url(pick["id"], "forever")
 

@@ -61,7 +61,7 @@ NOT_RAID_CD_RE = re.compile(
     re.I)
 
 
-SW_DEATH_IDS = frozenset({32379, 32409, 32996, 48157, 48158})
+SW_DEATH_IDS = frozenset({32379, 32409, 32996, 48157, 48158, 1309636})
 SW_DEATH_NAMES = frozenset({"shadow word: death", "слово тьмы: смерть"})
 
 
@@ -539,7 +539,7 @@ def analyze_raid(raw: dict, avoidable: set | None = None) -> dict:
         if ev.get("type") == "cast":
             boss_cast_times[int(ev.get("abilityGameID", 0))].append(rel(ev))
 
-    from .wowhead import page_url
+    from .wowhead import mechanic_url
     site = raw.get("site", "www")
     abilities = []
     for ab in hits_by_ab:
@@ -567,7 +567,7 @@ def analyze_raid(raw: dict, avoidable: set | None = None) -> dict:
         top = sorted(((pid, d, h) for pid, (d, h) in per.items() if pid not in tanks), key=lambda x: -x[1])[:3]
         abilities.append({
             "id": ab, "name": nm(ab), "category": cat, "damage_type": school_name(schools.get(ab)),
-            "url": page_url(ab, site) if ab > 1 else None,
+            "url": mechanic_url(ab, site),
             "total": round(tot), "share_total": tot / total_taken,
             "hits": sum(h for _, h in per.values()), "players_hit": len(per), "share_hit": share_hit,
             "coverage": coverage,
@@ -1040,7 +1040,7 @@ def _raid_extras(raw, players, rows, deaths, casts_by, cast_tgt, last_hits, take
 
     # 1. Расходники на пулле (ауры из CombatantInfo)
     from .forever_saves import RESIST_FLASK_ITEM, other_flask, resist_flask
-    from .wowhead import forever_item_url
+    from .wowhead import forever_item_url, mechanic_url
     from .raid_tank import _school
 
     cons = {}
@@ -1216,10 +1216,12 @@ def _raid_extras(raw, players, rows, deaths, casts_by, cast_tgt, last_hits, take
             cds = active_saves(hits, schools, spans, players, casts_by_save)
         else:
             cds = _uniq_cds([c for c in raid_cds if i - lo <= c["t"] <= i + 5 + hi])
+        main_ids = [ab for ab, _ in main.most_common(2)]
         heavy.append({"t": float(i), "time": _fmt_t(i), "damage": round(win[i]), "share": round(win[i] / total_nt, 4),
-                      "abilities": [nm(ab) for ab, _ in main.most_common(2)],
-                      "ability_id": main.most_common(1)[0][0] if main else None,
-                      **({"school": schools.get(main.most_common(1)[0][0])} if forever and main else {}),
+                      "abilities": [nm(ab) for ab in main_ids],
+                      "ability_urls": [mechanic_url(ab, site) for ab in main_ids],
+                      "ability_id": main_ids[0] if main_ids else None,
+                      **({"school": schools.get(main_ids[0])} if forever and main_ids else {}),
                       "cds": [f"{c['name']} ({c['player']})" for c in cds],
                       # для заметки MRT: кто, что и когда нажал (класс — для цвета имени)
                       "cd_list": [{"cd": c["name"], "player": c["player"], "id": c["id"], "t": round(c["t"], 1),

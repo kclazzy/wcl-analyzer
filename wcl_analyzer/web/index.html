@@ -1692,14 +1692,14 @@ function renderRaidPeaks(P, el){
       ${forever ? "Подтверждён активный личный сейв на цели" : "Кулдауном закрыто"}: у топа ${pct(V.top_cover,0)}, у вашего рейда ${pct(V.my_cover,0)}.</p>` +
       (forever ? "" : `<p class="sub"><span class="tag k-spell">на рейд</span> — лечит группу или рейд либо снижает получаемый ими урон.
         <span class="tag k-trinket">усиление лечения</span> — учитывается отдельно.</p>`) +
-      table(["Когда","Пик","Ваш рейд нажал",forever ? "Топ: доля киллов с сейвом" : "У топа закрыт", forever ? "Личные сейвы топа" : "Чем закрывает топ"], V.rows.map(r=>[r.time, esc(r.mechanic),
+      table(["Когда","Пик","Ваш рейд нажал",forever ? "Топ: доля киллов с сейвом" : "У топа закрыт", forever ? "Личные сейвы топа" : "Чем закрывает топ"], V.rows.map(r=>[r.time, spellLink(r.mechanic, r.mechanic_url),
         r.my==null ? '<span style="color:var(--muted)">не дошли</span>' : r.coverage_known === false ? "нет данных об аурах" : scopeCell(r.my_raid!==undefined ? r.my_raid : r.my, r.my_self||[], true, forever),
         r.top_share==null ? "—" : pct(r.top_share,0),
         r.top_raid!==undefined ? scopeCell(r.top_raid, r.top_self||[], false, forever) : esc((r.top_cds||[]).join(", ")||"—")]),
         {num:[3], cls:"wide", flag:i=>{const r=V.rows[i]; return r.coverage_known !== false && r.my!=null && !(forever ? r.my : (r.my_raid ?? r.my)).length && (r.top_share||0)>=0.5;}}) + "</div>" : ""}
     ${box(TP ? `Самые тяжёлые моменты боя ${TP.guild}` : "Самые тяжёлые моменты вашего боя", (forever ? "5 секунд с наибольшим уроном. Сейв подтверждён, если его аура действовала на цель во время удара." : "5 секунд с наибольшим уроном по рейду, по ходу боя. Кулдаун засчитан, если нажат за 8 с до момента или во время него.")
         + (!forever && (X.heaviest_mrt||[]).length ? " Заметка MRT с этими нажатиями (сейвы рейда и кулдауны лекарей, у каждой строки — время первого нажатия) — здесь, если она подробнее плана сейвов." : ""),
-      table(["Когда","Урон за 5 с","Доля боя","Механики",forever ? "Активные личные сейвы" : "Сейвы и усиления лечения"], H.map(h=>[h.time, num(h.damage), pct(h.share,0), esc(h.abilities.join(", ")),
+      table(["Когда","Урон за 5 с","Доля боя","Механики",forever ? "Активные личные сейвы" : "Сейвы и усиления лечения"], H.map(h=>[h.time, num(h.damage), pct(h.share,0), h.abilities.map((name, i) => spellLink(name, h.ability_urls?.[i])).join(", "),
         h.cds.length?esc([...new Set(h.cds)].join(", ")):forever?"нет подтверждения":'<span class="worse">ничего</span>']), {num:[1,2], empty:"Нет данных об уроне.", flag:i=>!H[i].cds.length})
       + (heavyWins || !PL.length ? mrtBlock(HM, HT, {label: "Скопировать для MRT", hint: forever ? "Личные сейвы игроков по времени." : "Одна заметка с кулдаунами по времени."})
          : nHeavy ? where("План сейвов на следующий пулл", nPlan) : ""))}
@@ -2010,7 +2010,7 @@ function renderRosterPlan(R){
     ${box("План сейвов", forever ? foreverSavesHint : "Пики урона и самые тяжёлые моменты киллов топа длительностью ближе всего к вашим минутам. Кулдауны вашего состава расставлены с учётом перезарядки: нажать за 1–5 с до пика. Со 2-й фазы время — от начала фазы, поэтому заметка подстроится, если фаза придёт раньше или позже.",
       (R.plan||[]).length ? planTable(R.plan, I.boss, I.phases) : '<p class="empty">У киллов топа не нашлось пиков урона, на которые нужны сейвы.</p>')}
     ${(R.heaviest||[]).length ? box(`Самые тяжёлые моменты образца (${esc(I.base.guild)})`, "5 секунд с наибольшим уроном по рейду у образца — и что на них нажала эта гильдия.",
-      table(["Когда","Урон за 5 с","Механики","Что нажали"], R.heaviest.map(h => [h.time, num(h.damage), esc((h.abilities||[]).join(", ")),
+      table(["Когда","Урон за 5 с","Механики","Что нажали"], R.heaviest.map(h => [h.time, num(h.damage), (h.abilities||[]).map((name, i) => spellLink(name, h.ability_urls?.[i])).join(", "),
         h.cds.length ? esc([...new Set(h.cds)].join(", ")) : '<span class="worse">ничего</span>']), {num:[1]})) : ""}
     ${box(forever ? "Личные сейвы состава" : "Кулдауны состава", forever ? "Условные сейвы из киллов топа требуют подтверждения таланта. В заметку MRT попадают доступные сейвы." : "Талантов в экспорте нет: основные кулдауны — по классу и спеку, кулдауны-таланты — если их жмут лучшие гильдии на этом боссе. Если у игрока другой талант — поменяйте строку в заметке.",
       table(["Игрок","Кулдауны"], Object.entries(byPlayer).map(([p, cs]) => [`${esc(p)} <span style="color:var(--muted);font-size:13.5px">${esc(who(cs[0].cls, cs[0].spec))}</span>`,

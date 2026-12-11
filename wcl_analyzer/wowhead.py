@@ -39,6 +39,11 @@ def page_url(spell_id, site: str = "www") -> str:
     return PAGE.format(id=int(spell_id))
 
 
+
+def mechanic_url(spell_id: int | None, site: str = "www") -> str | None:
+    """У событий без ID и обычного ближнего удара своей страницы нет."""
+    return page_url(spell_id, site) if spell_id and spell_id > 1 else None
+
 def forever_item_url(item_id: int) -> str:
     return FOREVER_PAGE.format(kind="item", id=item_id)
 

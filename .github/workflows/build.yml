@@ -128,6 +128,11 @@ jobs:
             ~/.buildozer
             android/.buildozer
           key: buildozer-${{ hashFiles('android/buildozer.spec') }}
+      - name: Подготовка Android SDK
+        run: |
+          api=$(sed -n 's/^android.api = //p' android/buildozer.spec)
+          sdkmanager --sdk_root="$ANDROID_HOME" "platforms;android-$api" "build-tools;$api.0.0"
+          test -x "$ANDROID_HOME/build-tools/$api.0.0/aidl"
       - name: Ключ подписи APK
         # Постоянный ключ из секретов репозитория: Play Защита доверяет приложению, подписанному
         # одним и тем же ключом, и обновления ставятся поверх без удаления (данные сохраняются).
@@ -157,6 +162,7 @@ jobs:
           cd android
           # Номер версии растёт с каждой сборкой — Android ставит обновление поверх
           sed -i "s/^version = .*/version = 1.1.${{ github.run_number }}/" buildozer.spec
+          sed -i "/^\[app\]$/a android.sdk_path = $ANDROID_HOME\nandroid.skip_update = True" buildozer.spec
           set +e
           { yes || true; } | buildozer -v android release > build.log 2>&1
           code=${PIPESTATUS[1]}
@@ -175,6 +181,10 @@ jobs:
             done
             exit 1
           fi
+      - name: Проверка подписи APK
+        run: |
+          api=$(sed -n 's/^android.api = //p' android/buildozer.spec)
+          "$ANDROID_HOME/build-tools/$api.0.0/apksigner" verify --print-certs android/bin/*.apk
       - uses: actions/upload-artifact@v4
         with:
           name: WCL-Analyzer-Android

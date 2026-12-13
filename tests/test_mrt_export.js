@@ -24,6 +24,9 @@ const context = {
 vm.createContext(context);
 
 const code = (start, end) => html.slice(html.indexOf(start), html.indexOf(end, html.indexOf(start)));
+vm.runInContext(code("function reportWowheadSite(", "document.addEventListener(\"click\", e => {"), Object.assign(context, {
+  WOWHEAD_PATHS: {www:"", forever:"/forever", classic:"/mop-classic"},
+}));
 vm.runInContext(code("function mrtNote(", "function mrtBlock(")
   + code("function allBossSaves(", "function renderRaidRot(")
   + code("function renderFight(", "function showFightTab("), context);
@@ -71,3 +74,15 @@ const fight = {
   assert.equal(host.querySelector("[data-all-saves]"), null);
   console.log("OK MRT: одна кнопка, один TXT, боссы в порядке отчёта, таймеры, пропуски и старые заметки");
 })().catch(error => { console.error(error); process.exitCode = 1; });
+
+const oldRime = {url:"https://www.wowhead.com/ru/spell=1302623", desc:"Retail"};
+const rimeSite = context.reportWowheadSite({source_url:"https://forever.warcraftlogs.com/reports/abc", info:{site:"www"}});
+const rime = context.spellGuide(oldRime, rimeSite);
+assert.equal(rime.url, "https://www.wowhead.com/forever/ru/spell=1302623");
+assert.equal(rime.site, "forever");
+assert.equal(rime.desc, undefined);
+assert.equal(context.spellGuide(oldRime, "classic").url, "https://www.wowhead.com/mop-classic/ru/spell=1302623");
+assert.equal(context.spellGuide(oldRime, "www").desc, "Retail");
+const cell = context.mechanicLink("Rime Slam", oldRime.url, rimeSite);
+assert.match(cell, /href="https:\/\/www\.wowhead\.com\/forever\/ru\/spell=1302623"/);
+assert.match(cell, /data-sid="1302623" data-site="forever"/);

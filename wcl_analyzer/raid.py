@@ -430,7 +430,7 @@ def guide_info_for(quoted: set, names: dict, f: dict, online: bool = True, site:
         wh = wowhead.lookup(missing.values(), **options) if online else {}
         for n, sid in missing.items():
             w = wh.get(int(sid)) or {}
-            out[n] = {k: v for k, v in {"url": wowhead.page_url(sid, site), "src": "wowhead", "id": sid, "site": options.get("site"),
+            out[n] = {k: v for k, v in {"url": w.get("url") or wowhead.page_url(sid, site), "src": "wowhead", "id": sid, "site": options.get("site"),
                                         "name_ru": w.get("name"), "desc": w.get("desc")}.items() if v}
     return out
 

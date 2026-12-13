@@ -1514,6 +1514,33 @@ function render(R){
 }
 
 
+const WOWHEAD_PATHS = /*WOWHEAD_PATHS*/{};
+
+function reportWowheadSite(R){
+  for (const url of [R.source_url, R.info?.url, R.info?.base?.url]) {
+    const host = /^https?:\/\/([a-z0-9.-]+)\.warcraftlogs\.com(?=[:/?#]|$)/i.exec(url || "");
+    const site = host?.[1].toLowerCase().split(".").find(key => key !== "www" && Object.prototype.hasOwnProperty.call(WOWHEAD_PATHS, key));
+    if (site) return site;
+  }
+  return [R.info?.site, R.extras?.site].find(key => key && key !== "www") || "www";
+}
+
+function spellGuide(g, site){
+  const match = /^https:\/\/www\.wowhead\.com(?:\/[a-z-]+)?\/ru\/spell=(\d+)(?=\/|$)/.exec(g.url || "");
+  const id = Number(g.id || match?.[1]);
+  if (!(id > 1)) return g;
+  const url = "https://www.wowhead.com" + (WOWHEAD_PATHS[site] || "") + "/ru/spell=" + id;
+  const same = g.url === url || g.url?.startsWith(url + "/");
+  return same ? {...g, id, site, src:"wowhead"} : {id, site, url, src:"wowhead"};
+}
+
+function mechanicLink(name, url, site, id){
+  const g = spellGuide({id, url}, site);
+  if (!g.id) return spellLink(name, url);
+  const info = {[name]:g};
+  return `<div class="gwrap">${guideText("«" + name + "»", null, null, info)}${guideDesc("«" + name + "»", info)}</div>`;
+}
+
 /* «Способность» в тексте → ссылка на гайд Mythic Trap (или Wowhead, если гайда нет), ▶ — ролик механики
    (хранится только адрес, видео грузится при просмотре), ⓘ — краткое описание и что делать */
 function guideText(text, links, videos, info){
@@ -1527,7 +1554,7 @@ function guideText(text, links, videos, info){
     const play = g.video ? `<button type="button" class="vplay" data-v="${esc(g.video)}" data-g="${esc(g.url)}" data-n="${esc(m[1])}" title="Смотреть ролик механики" aria-label="Смотреть ролик: ${esc(m[1])}">▶</button>` : "";
     /* «i» — у каждой способности с номером: нет описания в разборе — подгрузим по нажатию */
     const more = (g.desc || g.todo || g.type || g.id) ? `<button type="button" class="vinfo" data-k="${esc(m[1])}" aria-expanded="false" title="Кратко о способности" aria-label="Кратко о способности: ${esc(m[1])}">i</button>` : "";
-    return `«<a href="${esc(g.url)}" target="_blank" rel="noopener" title="${wh ? "Способность на Wowhead (гайда Mythic Trap нет)" : "Гайд Mythic Trap по этой способности"}">${esc(m[1])}</a>»${play}${more}`;
+    return `«<a data-spell-name="${esc(m[1])}" href="${esc(g.url)}" target="_blank" rel="noopener" title="${wh ? "Способность на Wowhead (гайда Mythic Trap нет)" : "Гайд Mythic Trap по этой способности"}">${esc(m[1])}</a>»${play}${more}`;
   }).join("");
 }
 /* Скрытые блоки описаний для ⓘ — по одному на способность из текста */
@@ -1559,7 +1586,14 @@ document.addEventListener("click", e => {
     d.dataset.loaded = "1";
     const p = d.querySelector(".gload");
     api("/api/spell", {id: +d.dataset.sid, site: d.dataset.site}, 30)
-      .then(r => { if (p) p.textContent = r.desc || "Описание с Wowhead не получено: нет связи или у способности нет описания. Откройте её по ссылке ниже."; })
+      .then(r => {
+        if (p) p.textContent = r.desc || "Wowhead не вернул описание. Откройте способность по ссылке ниже.";
+        if (r.url) {
+          d.querySelector("a.gsrc").href = r.url;
+          const link = [...box.querySelectorAll("a[data-spell-name]")].find(a => a.dataset.spellName === b.dataset.k);
+          if (link) link.href = r.url;
+        }
+      })
       .catch(() => { if (p) p.textContent = "Описание не загрузилось — нет связи с Wowhead. Откройте способность по ссылке."; d.dataset.loaded = ""; });
   }
 });
@@ -1674,7 +1708,7 @@ const foreverSavesHint = "Таймер личного сейва ставитс�
 function renderRaidPeaks(P, el){
   if (!P) { el.innerHTML = box("Рейдовые кулдауны в пики урона", "", '<p class="empty">Нет данных: урон по рейду для этого боя не загрузился. </p>'); return; }
   const X = P.extras || {}, V = X.vs_top, H = [...(X.heaviest || [])].sort((a, b) => a.t - b.t), TP = (P.info || {}).top_progress;  // по ходу боя
-  const forever = X.site === "forever";
+  const site = reportWowheadSite(P), forever = site === "forever";
   const HT = (TP ? TP.guild + " — " : "") + ((P.info||{}).boss || "");
   /* Заметка MRT — одна, там, где она подробнее: в плане сейвов или в самых тяжёлых моментах */
   const PL = X.plan || (V && V.plan) || [], HM = (X.heaviest_mrt || []).map(x => ({mrt: x.mrt, t: x.t}));
@@ -1686,20 +1720,20 @@ function renderRaidPeaks(P, el){
     ${box(forever ? "Урон по рейду и личные сейвы" : "Урон по рейду и рейдовые кулдауны", forever ? "Урон по рейду без танков за каждые 5 секунд. Треугольники отмечают личные сейвы игроков." : "Урон по рейду без танков за каждые 5 секунд. Красные точки — самые тяжёлые моменты, треугольники — рейдовые кулдауны вашего рейда (красная обводка — нажат вне пиков)" + (V ? ", полые бирюзовые — что жмут лучшие киллы." : "."),
       '<div class="chart" style="height:300px"><canvas id="cRaidDmg"></canvas></div>')}
     ${(R => R.length ? box("План сейвов на следующий пулл", forever ? foreverSavesHint : "Кулдауны всего состава — классы и спеки, взятые таланты — расставлены на пики с учётом перезарядки: нажать за 1–5 с до пика. Сколько сейвов на пик — по тому, сколько жмут лучшие гильдии, и по тяжести пика (до трёх, разных игроков). «Запасные» — что ещё откатано к этому моменту и не сломает остальной план. «Как у топа» — тот же кулдаун на этот пик жмут лучшие гильдии.",
-      planTable(R, (P.info||{}).boss, (P.info||{}).phases, heavyWins ? where(TP ? `Самые тяжёлые моменты боя ${TP.guild}` : "Самые тяжёлые моменты вашего боя", nHeavy) : null)) : "")(PL)}
+      planTable(R, (P.info||{}).boss, (P.info||{}).phases, heavyWins ? where(TP ? `Самые тяжёлые моменты боя ${TP.guild}` : "Самые тяжёлые моменты вашего боя", nHeavy) : null, site)) : "")(PL)}
     ${V ? `<div class="box"><h3>Пики урона: что нажал ваш рейд и что жмёт топ</h3>
       <p class="sub">Пики сопоставлены по механике и её номеру. Лучшие киллы${V.difficulty?` той же сложности (${esc(V.difficulty)})`:""}: ${V.kills.map(k=>`<a href="${esc(k.url)}" target="_blank" rel="noopener">${esc(k.guild)}</a> (${esc(k.duration)})`).join(", ")}.
       ${forever ? "Подтверждён активный личный сейв на цели" : "Кулдауном закрыто"}: у топа ${pct(V.top_cover,0)}, у вашего рейда ${pct(V.my_cover,0)}.</p>` +
       (forever ? "" : `<p class="sub"><span class="tag k-spell">на рейд</span> — лечит группу или рейд либо снижает получаемый ими урон.
         <span class="tag k-trinket">усиление лечения</span> — учитывается отдельно.</p>`) +
-      table(["Когда","Пик","Ваш рейд нажал",forever ? "Топ: доля киллов с сейвом" : "У топа закрыт", forever ? "Личные сейвы топа" : "Чем закрывает топ"], V.rows.map(r=>[r.time, spellLink(r.mechanic, r.mechanic_url),
+      table(["Когда","Пик","Ваш рейд нажал",forever ? "Топ: доля киллов с сейвом" : "У топа закрыт", forever ? "Личные сейвы топа" : "Чем закрывает топ"], V.rows.map(r=>[r.time, mechanicLink(r.mechanic, r.mechanic_url, site),
         r.my==null ? '<span style="color:var(--muted)">не дошли</span>' : r.coverage_known === false ? "нет данных об аурах" : scopeCell(r.my_raid!==undefined ? r.my_raid : r.my, r.my_self||[], true, forever),
         r.top_share==null ? "—" : pct(r.top_share,0),
         r.top_raid!==undefined ? scopeCell(r.top_raid, r.top_self||[], false, forever) : esc((r.top_cds||[]).join(", ")||"—")]),
         {num:[3], cls:"wide", flag:i=>{const r=V.rows[i]; return r.coverage_known !== false && r.my!=null && !(forever ? r.my : (r.my_raid ?? r.my)).length && (r.top_share||0)>=0.5;}}) + "</div>" : ""}
     ${box(TP ? `Самые тяжёлые моменты боя ${TP.guild}` : "Самые тяжёлые моменты вашего боя", (forever ? "5 секунд с наибольшим уроном. Сейв подтверждён, если его аура действовала на цель во время удара." : "5 секунд с наибольшим уроном по рейду, по ходу боя. Кулдаун засчитан, если нажат за 8 с до момента или во время него.")
         + (!forever && (X.heaviest_mrt||[]).length ? " Заметка MRT с этими нажатиями (сейвы рейда и кулдауны лекарей, у каждой строки — время первого нажатия) — здесь, если она подробнее плана сейвов." : ""),
-      table(["Когда","Урон за 5 с","Доля боя","Механики",forever ? "Активные личные сейвы" : "Сейвы и усиления лечения"], H.map(h=>[h.time, num(h.damage), pct(h.share,0), h.abilities.map((name, i) => spellLink(name, h.ability_urls?.[i])).join(", "),
+      table(["Когда","Урон за 5 с","Доля боя","Механики",forever ? "Активные личные сейвы" : "Сейвы и усиления лечения"], H.map(h=>[h.time, num(h.damage), pct(h.share,0), h.abilities.map((name, i) => mechanicLink(name, h.ability_urls?.[i], site)).join(", "),
         h.cds.length?esc([...new Set(h.cds)].join(", ")):forever?"нет подтверждения":'<span class="worse">ничего</span>']), {num:[1,2], empty:"Нет данных об уроне.", flag:i=>!H[i].cds.length})
       + (heavyWins || !PL.length ? mrtBlock(HM, HT, {label: "Скопировать для MRT", hint: forever ? "Личные сейвы игроков по времени." : "Одна заметка с кулдаунами по времени."})
          : nHeavy ? where("План сейвов на следующий пулл", nPlan) : ""))}
@@ -1782,33 +1816,33 @@ function mrtCount(note){
   return (note || "").split("\n").reduce((n, l) => { const w = l.split(" - ")[1] || "";
     return n + ((w.match(/\{spell:/g) || []).length || w.split("  ").filter(Boolean).length); }, 0);
 }
-function planTable(plan, title, phases, mrtElsewhere){
+function planTable(plan, title, phases, mrtElsewhere, site = "www"){
   const ph = (phases||[]).length > 1 ? `<p class="hint" style="margin:0 0 8px">Фазы этого боя: ${phases.map(p=>`<b>${esc(p.name)}</b>${p.intermission?' <span class="tag MEDIUM">переход</span>':""} с ${btT(p.t)}`).join(" · ")}.
     Время от начала фазы показано под «Нажать в» — по нему и ставятся таймеры MRT: если фаза придёт раньше или позже, сейвы сдвинутся вместе с ней.
     Кулдаун, который жмётся в разных фазах, планируется с запасом 10 с на смещение фазы.</p>` : "";
-  return ph + planRows(plan) + (mrtElsewhere || mrtBlock(plan, title, {label: "Скопировать для MRT", hint: "Одна заметка с кулдаунами по времени."}));
+  return ph + planRows(plan, site) + (mrtElsewhere || mrtBlock(plan, title, {label: "Скопировать для MRT", hint: "Одна заметка с кулдаунами по времени."}));
 }
 function spellLink(label, url){
   return url ? `<a href="${esc(url)}" target="_blank" rel="noopener">${esc(label)}</a>` : esc(label);
 }
-function planRows(plan){
+function planRows(plan, site){
   return table(["Нажать в","Пик","Кулдауны и кто"], plan.map(r=>{
     const picks = r.picks || (r.cd ? [{cd:r.cd, player:r.player, like_top:r.like_top}] : []);
     const flask = r.resist_flask_hint;
     const phc = r.phase && r.phase_time != null && (r.phase > 1 || r.intermission)
       ? `<div style="font-size:13.5px;color:var(--muted);white-space:nowrap">${esc(r.phase_name||"Фаза "+r.phase)} +${esc(r.phase_time)}</div>`
         + (r.intermission ? '<span class="tag MEDIUM">переход</span>' : "") : "";
-    return [r.time + phc + (r.after_end ? '<div><span class="tag MEDIUM">по топу</span></div>' : ""), spellLink(r.mechanic, r.mechanic_url) + (r.heavy ? ` <span class="tag LOW">опасный: ${r.need} ${plural(r.need,"сейв","сейва","сейвов")}</span>` : "")
+    return [r.time + phc + (r.after_end ? '<div><span class="tag MEDIUM">по топу</span></div>' : ""), mechanicLink(r.mechanic, r.mechanic_url, site) + (r.heavy ? ` <span class="tag LOW">опасный: ${r.need} ${plural(r.need,"сейв","сейва","сейвов")}</span>` : "")
         + (flask ? `<div class="hint">Школа урона: ${esc(flask.school)}. ${spellLink(flask.text, flask.url)}.</div>` : "")
         + (r.top_n || r.deaths || r.beyond_top || r.after_end ? `<div style="font-size:13.5px;color:var(--muted)">${[r.after_end ? "ваш бой сюда не дошёл — время у лучших киллов, в заметку MRT не входит" : "", r.top_n ? `топ жмёт: ${r.top_n}` : "", r.deaths ? `смертей в этот пик: ${r.deaths}` : "",
             r.beyond_top ? (r.by_template ? "у лучших киллов этого повторения нет — бой у них короче; сейвы по образцу этой способности у топа" : "у лучших киллов этого пика нет — бой у них короче; сейвы по тяжести пика") : ""].filter(Boolean).join(", ")}</div>` : ""),
-      (picks.length ? picks.map(p=>`<div><b>${spellLink(p.cd, p.url)}</b> — ${esc(p.player)}${p.like_top?' <span class="tag HIGH">как у топа</span>':""}${p.extra?' <span class="tag none" title="Кулдаун свободен и иначе простоял бы весь бой">доп.</span>':""}`
+      (picks.length ? picks.map(p=>`<div><b>${spellLink(p.cd, spellGuide({url:p.url}, site).url)}</b> — ${esc(p.player)}${p.like_top?' <span class="tag HIGH">как у топа</span>':""}${p.extra?' <span class="tag none" title="Кулдаун свободен и иначе простоял бы весь бой">доп.</span>':""}`
           + (p.cooldown ? `<span style="color:var(--muted);font-size:13.5px"> · откат ${esc(p.cooldown)}, снова готов в ${esc(p.ready)}</span>` : "") + "</div>").join("")
         : r.unknown_targets ? '<span class="hint">Цели неизвестны — личный сейв по фактической цели</span>' : '<span class="worse">нет свободного кулдауна</span>')
       + (!picks.some(p=>p.like_top) && r.top ? `<div style="font-size:13.5px;color:var(--muted)">у топа здесь: ${esc(r.top)}</div>` : "")
       + ((r.heal_picks||[]).length ? r.heal_picks.map(p => `<div style="margin-top:3px"><span class="tag k-trinket">усиление лечения</span> <b>${esc(p.cd)}</b> — ${esc(p.player)}`
           + `<span style="color:var(--muted);font-size:13.5px"> · нажать в ${esc(p.at)}, откат ${esc(p.cooldown)}</span></div>`).join("") : "")
-      + ((r.spare||[]).length ? `<div style="font-size:13.5px;color:var(--muted);margin-top:3px">Запасные, откатаны к этому моменту: ${r.spare.map(x=>`${spellLink(x.cd, x.url)} — ${esc(x.player)}`).join("; ")}</div>` : "")];
+      + ((r.spare||[]).length ? `<div style="font-size:13.5px;color:var(--muted);margin-top:3px">Запасные, откатаны к этому моменту: ${r.spare.map(x=>`${spellLink(x.cd, spellGuide({url:x.url}, site).url)} — ${esc(x.player)}`).join("; ")}</div>` : "")];
   }), {cls: "plan"});
 }
 
@@ -1996,7 +2030,7 @@ function renderPlayerAll(R, bossFid, noScroll){
 function renderRosterPlan(R){
   charts.splice(0).forEach(c => c.destroy());
   const I = R.info, el = resEl(), C = R.roster_cds || [];
-  const forever = I.site === "forever";
+  const site = reportWowheadSite(R), forever = site === "forever";
   const byPlayer = {};
   C.forEach(c => (byPlayer[c.player] = byPlayer[c.player] || []).push(c));
   el.innerHTML = `
@@ -2008,9 +2042,9 @@ function renderRosterPlan(R){
       <div class="side"><a class="btn you" href="${R.excel}" download>Скачать Excel</a></div>
     </div>
     ${box("План сейвов", forever ? foreverSavesHint : "Пики урона и самые тяжёлые моменты киллов топа длительностью ближе всего к вашим минутам. Кулдауны вашего состава расставлены с учётом перезарядки: нажать за 1–5 с до пика. Со 2-й фазы время — от начала фазы, поэтому заметка подстроится, если фаза придёт раньше или позже.",
-      (R.plan||[]).length ? planTable(R.plan, I.boss, I.phases) : '<p class="empty">У киллов топа не нашлось пиков урона, на которые нужны сейвы.</p>')}
+      (R.plan||[]).length ? planTable(R.plan, I.boss, I.phases, null, site) : '<p class="empty">У киллов топа не нашлось пиков урона, на которые нужны сейвы.</p>')}
     ${(R.heaviest||[]).length ? box(`Самые тяжёлые моменты образца (${esc(I.base.guild)})`, "5 секунд с наибольшим уроном по рейду у образца — и что на них нажала эта гильдия.",
-      table(["Когда","Урон за 5 с","Механики","Что нажали"], R.heaviest.map(h => [h.time, num(h.damage), (h.abilities||[]).map((name, i) => spellLink(name, h.ability_urls?.[i])).join(", "),
+      table(["Когда","Урон за 5 с","Механики","Что нажали"], R.heaviest.map(h => [h.time, num(h.damage), (h.abilities||[]).map((name, i) => mechanicLink(name, h.ability_urls?.[i], site)).join(", "),
         h.cds.length ? esc([...new Set(h.cds)].join(", ")) : '<span class="worse">ничего</span>']), {num:[1]})) : ""}
     ${box(forever ? "Личные сейвы состава" : "Кулдауны состава", forever ? "Условные сейвы из киллов топа требуют подтверждения таланта. В заметку MRT попадают доступные сейвы." : "Талантов в экспорте нет: основные кулдауны — по классу и спеку, кулдауны-таланты — если их жмут лучшие гильдии на этом боссе. Если у игрока другой талант — поменяйте строку в заметке.",
       table(["Игрок","Кулдауны"], Object.entries(byPlayer).map(([p, cs]) => [`${esc(p)} <span style="color:var(--muted);font-size:13.5px">${esc(who(cs[0].cls, cs[0].spec))}</span>`,
@@ -2072,6 +2106,7 @@ function bindAllBossSaves(button, R){
 function renderSaves(R){
   charts.splice(0).forEach(c => c.destroy());
   const I = R.info, B = R.bosses || [];
+  const site = reportWowheadSite(R);
   const el = resEl();
   el.innerHTML = `
     ${I.demo?'<div class="demo-flag">Демо: в демо-отчёте один босс — на настоящем отчёте вкладка будет на каждого</div>':""}
@@ -2094,7 +2129,7 @@ function renderSaves(R){
           · <a href="${esc(b.url)}" target="_blank" rel="noopener">бой на WCL</a>
           ${(b.top_kills||[]).length ? ` · сравнение: ${b.top_kills.length} ${plural(b.top_kills.length,"лучший килл","лучших килла","лучших киллов")}` : ""}</p>
         ${(b.saves_brief||[]).length ? `<ul class="lines">${b.saves_brief.map(l=>`<li>${esc(l)}</li>`).join("")}</ul>` : ""}
-        ${(b.plan||[]).length ? planTable(b.plan, b.boss, b.phases) : '<p class="empty">Пиков урона по рейду, на которые нужны сейвы, не найдено.</p>'}
+        ${(b.plan||[]).length ? planTable(b.plan, b.boss, b.phases, null, site) : '<p class="empty">Пиков урона по рейду, на которые нужны сейвы, не найдено.</p>'}
         ${discordBox(b.discord)}
       </div></div>`).join("")}
     ${(R.skipped||[]).length ? box("Не получилось", "", `<ul class="lines">${R.skipped.map(x=>`<li>${esc(x.boss)} (${esc(x.difficulty)}): ${esc(x.reason)}</li>`).join("")}</ul>`) : ""}
@@ -2297,6 +2332,11 @@ function renderKicks(K, el){
 function renderRaid(R){
   charts.splice(0).forEach(c => c.destroy());
   const I = R.info, S = R.summary, fd = S.first_death;
+  const site = reportWowheadSite(R);
+  const guideInfo = Object.fromEntries([...new Set([...Object.keys(R.guide_links || {}), ...Object.keys(R.guide_info || {})])].map(name => {
+    const guide = R.guide_info?.[name] || {url:R.guide_links[name], video:R.guide_videos?.[name], src:"mt"};
+    return [name, guide.src === "mt" ? guide : spellGuide(guide, site)];
+  }));
   const outcome = I.kill ? "килл" : (I.boss_pct!=null ? `вайп на ${num(I.boss_pct,1)}% здоровья босса` : "вайп");
   const tabs = [["r-sum","Обзор"],["r-cd","Полученный урон и сейвы"],["r-dmg","Нанесение урона"],["r-tank","Танки"],["r-heal","Лекари"],["r-kick","Прерывания"],["r-pl","Игроки"],["r-mech","Механики"],["r-death","Смерти"],["r-pull","Пуллы"]];
   const el = resEl();
@@ -2328,7 +2368,7 @@ function renderRaid(R){
       ${discordBox((R.extras||{}).discord)}
       ${(R.extras||{}).damage_timeline ? `<p class="hint" style="margin:12px 0 0">График урона по рейду, план сейвов на следующий пулл и сравнение с лучшими киллами — во вкладке «Полученный урон и сейвы».</p>` : ""}
       ${topIssues(R.issues).length ? `<h3 style="margin-top:16px">Кому что поправить</h3>` + topIssues(R.issues).map(i=>`<div class="issue"><div class="who"><b>${esc(i.player)}</b><span>${esc(i.role)}, ${esc(who(i.cls, i.spec))}</span></div>
-          <div class="gwrap">${guideText(i.text, R.guide_links, R.guide_videos, R.guide_info)}${guideDesc(i.text, R.guide_info)}</div><span class="sev s${i.severity}">${i.kind?esc(i.kind):""}</span></div>`).join("") : ""}
+          <div class="gwrap">${guideText(i.text, R.guide_links, R.guide_videos, guideInfo)}${guideDesc(i.text, guideInfo)}</div><span class="sev s${i.severity}">${i.kind?esc(i.kind):""}</span></div>`).join("") : ""}
     </div>
     <details class="more" id="more"><summary>Подробности: полученный урон и сейвы, игроки, механики, смерти, пуллы</summary>
     <div class="legend raidleg"><span><i class="role tank"></i>Танк</span><span><i class="role healer"></i>Лекарь</span><span><i class="role dps"></i>DPS</span></div>
@@ -2372,7 +2412,7 @@ function renderRaid(R){
   /* Вкладка «Полученный урон и сейвы»: топ вашей сложности или эпохальный (переключатель) */
   const savesTab = alt => {
     const vs = alt ? X.vs_top_alt : X.vs_top;
-    const Pd = {info:R.info, extras:{...X, vs_top:vs, plan: vs ? vs.plan : X.plan},
+    const Pd = {info:R.info, source_url:R.source_url, extras:{...X, vs_top:vs, plan: vs ? vs.plan : X.plan},
                 brief: (alt ? X.saves_brief_alt : X.saves_brief) || []};
     const pane = $("#p-r-cd");
     charts.filter(c => c.canvas && c.canvas.id === "cRaidDmg").forEach(c => { c.destroy(); charts.splice(charts.indexOf(c), 1); });
@@ -2449,7 +2489,7 @@ function renderRaid(R){
     ${box("Общие механики: кто получил заметно больше остальных", `От ${ratio(th.raidwide)} медианы рейда. Частая причина — не было защитной способности, но это стоит проверить в логе.`,
       table(["Механика","Игрок","Урон","Медиана рейда","× медианы"], R.raidwide.map(o=>[esc(o.ability), esc(o.player), num(o.damage), num(o.median), ratio(o.ratio)]), {num:[2,3,4], empty:"Таких игроков нет."}))}
     ${box("Все механики", "По всему рейду — за одно применение задевает больше 60% рейда; По танкам — 70%+ урона приходится на танков; остальное — Выборочно. Нажмите на название способности, чтобы открыть её описание на Wowhead.",
-      table(["Способность","Тип механики","Вид урона","Урон","Доля урона","Задето игроков","Больше всех получили"], R.abilities.map(a=>[spellLink(a.name, a.url),
+      table(["Способность","Тип механики","Вид урона","Урон","Доля урона","Задето игроков","Больше всех получили"], R.abilities.map(a=>[mechanicLink(a.name, a.url, site, a.id),
         `<span class="cat ${a.category==="Выборочно"?"sel":""}">${esc(a.category)}</span>`, esc(a.damage_type || "Неизвестен"), num(a.total), pct(a.share_total), `${a.players_hit} из ${I.size}`,
         a.category==="По танкам"?"—":a.top.map(t=>`${esc(t.name)} ${ratio(t.ratio)}`).join(", ")]), {num:[3,4,5]}))}`;
   };

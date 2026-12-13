@@ -1181,9 +1181,11 @@ def _page() -> bytes:
     if got and got[0] == mtime:
         return got[1]
     from .config import SITES
+    from .wowhead import WOWHEAD_PATHS
     from .names_ru import CLASSES, SPECS
     html = STATIC.read_text(encoding="utf-8")
     html = html.replace("/*SITES*/[]", json.dumps([[k, v] for k, v in SITES.items()], ensure_ascii=False))
+    html = html.replace("/*WOWHEAD_PATHS*/{}", json.dumps(WOWHEAD_PATHS))
     html = html.replace("/*CLASS_RU*/{}", json.dumps(CLASSES, ensure_ascii=False))
     html = html.replace("/*SPEC_RU*/{}", json.dumps({f"{c}|{s}": v for (c, s), v in SPECS.items()}, ensure_ascii=False))
     html = html.replace("<script>", f'<script nonce="{PAGE_NONCE}">')
@@ -1688,7 +1690,7 @@ class Handler(BaseHTTPRequestHandler):
                 if SERVER["public"] and not _spell_rate_ok(self.client_address[0]):
                     return self._json({"name": None, "desc": None, "url": wowhead.page_url(sid, site)})
                 w = wowhead.lookup([sid], limit=1, timeout=5, site=site).get(sid) or {}
-                return self._json({"name": w.get("name"), "desc": w.get("desc"), "url": wowhead.page_url(sid, site)})
+                return self._json({"name": w.get("name"), "desc": w.get("desc"), "url": w.get("url") or wowhead.page_url(sid, site)})
             if path == "/api/inspect":
                 from .collect import inspect_report
                 from .config import site_of_url

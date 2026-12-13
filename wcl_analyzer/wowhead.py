@@ -25,7 +25,7 @@ WOWHEAD_PATHS = {"www": "", "classic": "/mop-classic", "fresh": "/tbc",
                  "sod": "/classic", "vanilla": "/classic", "forever": "/forever"}
 UA = "WCL-Analyzer (+https://github.com/kclazzy/wcl-analyzer)"
 MAX_DESC = 280
-VERSION = 2   # способ обработки описаний; поменялся — сборщик гайдов перекачивает описания заново
+VERSION = 3   # способ обработки описаний; поменялся — сборщик гайдов перекачивает описания заново
 
 SAVE = {"enabled": True}   # публичный сервер ничего не пишет на диск (web.serve выключает)
 _MEM: dict = {}
@@ -82,8 +82,9 @@ def parse_tooltip(data: dict) -> dict | None:
     """{name, desc} из ответа Wowhead. Описание — последняя таблица подсказки (первая — название и время)."""
     if not isinstance(data, dict) or not data.get("name"):
         return None
-    tables = re.findall(r"<table>(.*?)</table>", data.get("tooltip") or "", re.S)
-    desc = _text(tables[-1]) if len(tables) >= 2 else ""
+    _, _, body = (data.get("tooltip") or "").partition("</table>")
+    tables = re.findall(r"<table\b[^>]*>(.*?)</table>", body, re.S)
+    desc = _text(tables[-1] if tables else body)
     return {"name": html.unescape(data["name"]).strip(), "desc": shorten(clean(desc))}
 
 
@@ -114,7 +115,14 @@ def fetch(spell_id, timeout: float = 8, site: str = "www") -> dict | None:
         path = WOWHEAD_PATHS.get(site, "")
         query = "locale=7" if path else "dataEnv=1&locale=7"
         url = f"https://nether.wowhead.com{path}/tooltip/spell/{int(spell_id)}?{query}"
-        return parse_tooltip(_get_json(url, timeout))
+        data = _get_json(url, timeout)
+        info = parse_tooltip(data)
+        if info is not None:
+            base = f"{path}/ru/spell={int(spell_id)}"
+            link = re.search(r'href="' + re.escape(base) + r'(/[^"?#]+)"', data.get("tooltip") or "")
+            if link:
+                info["url"] = page_url(spell_id, site) + link.group(1)
+        return info
     except Exception:  # noqa: BLE001 — описание необязательно
         return None
 

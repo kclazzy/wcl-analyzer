@@ -205,6 +205,18 @@ def test_wowhead_uses_the_report_version():
         assert burst["windows"][0]["desc"] == "forever"
 
 
+def test_rime_slam_tooltip():
+    from wcl_analyzer import wowhead
+
+    tooltip = ('<table width="100%"><tr><td><a class="whtt-name" '
+               'href="/forever/ru/spell=1302623/rime-slam">[Rime Slam]</a></td></tr></table>'
+               'Радиус действия: 100 м<br />Применение: 1 сек')
+    with patch.object(wowhead, "_get_json", return_value={"name": "[Rime Slam]", "tooltip": tooltip}):
+        result = wowhead.fetch(1302623, site="forever")
+    assert result["desc"] == "Радиус действия: 100 м Применение: 1 сек"
+    assert result["url"] == "https://www.wowhead.com/forever/ru/spell=1302623/rime-slam"
+
+
 def test_personal_timing_and_buffs():
     client = ForeverClient()
     client._no_batch = True
@@ -452,6 +464,7 @@ if __name__ == "__main__":
     test_api_opt_in()
     test_forever_wowhead_links()
     test_wowhead_uses_the_report_version()
+    test_rime_slam_tooltip()
     test_personal_timing_and_buffs()
     test_regular_flask_ids()
     test_save_before_phase_transition()

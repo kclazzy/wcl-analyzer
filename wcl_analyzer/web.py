@@ -355,7 +355,8 @@ class _SubJob(dict):
     Пишет лог и ожидание лимита в общую задачу; Excel не собирает — только запоминает листы."""
 
     def __init__(self, parent: dict, lo: float, hi: float):
-        super().__init__(id=parent["id"], progress=0.0, log=parent["log"], state="running")
+        super().__init__(id=parent["id"], progress=0.0, log=parent["log"], state="running",
+                         site=parent.get("site", "www"))
         self.parent, self.lo, self.hi, self.writers = parent, lo, hi, []
 
     def __setitem__(self, k, v):

@@ -596,7 +596,7 @@ def analyze_raid(raw: dict, avoidable: set | None = None) -> dict:
             src[ab] += a
         before = [nm(ab) for tt, ab in casts_by[pid] if t - 10 <= tt <= t][-5:]
         first_death.setdefault(pid, t)
-        deaths.append({"t": _r(t), "time": _fmt_t(t), "player": players[pid]["name"], "id": pid,
+        deaths.append({"t": t, "time": _fmt_t(t), "player": players[pid]["name"], "id": pid,
                        "role": players[pid]["role_ru"], "spec": players[pid]["spec"], "cls": players[pid]["cls"],
                        "ability": nm(kab) if kab is not None else "неизвестно (удара перед смертью в логе нет)",
                        "sources": [{"name": nm(ab), "damage": round(v)} for ab, v in src.most_common(3)],

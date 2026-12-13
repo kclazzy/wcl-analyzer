@@ -455,7 +455,66 @@ def test_old_remote_spell_catalog_is_ignored():
         assert game_data._fetch_remote() == current
 
 
+def test_combined_report_site():
+    from wcl_analyzer import web
+
+    for site in ("forever", "classic", "www"):
+        params = {"url": f"https://{site}.warcraftlogs.com/reports/DEMO", "fight": 1, "ref": "none"}
+        job = {"site": web.job_site(params), "id": "test", "log": [], "progress": 0}
+        client = WCLClient("test", "test", None)
+        with patch.object(web, "CLIENT_FACTORY", return_value=client), patch.object(web, "_excel_bytes"), \
+             patch("wcl_analyzer.raid.run_raid", return_value={"info": {"boss": "Босс"}, "summary": {"pull_n": 1}}) as raid:
+            web._run_fight(job, params, None, lambda *_: None)
+        assert raid.call_args.args[0].site == site
+        assert client.site == "www"
+
+
+def test_personal_count_in_top_plan():
+    from wcl_analyzer.forever_damage import spike_coverage
+    from wcl_analyzer.raid_top import compare_with_top
+
+    players = {i: {"name": str(i), "role_ru": "DPS"} for i in range(1, 4)}
+    spikes = [{"ability_id": WAVE, "ability": "Волна", "damage": 600, "t": 30, "school": 1,
+               "target_damage": 200, "hits": [(t, i, 100) for i in players for t in (30, 31)]}]
+    spans = {i: [(22812, 25, 40, True)] for i in players}
+    spike_coverage(spikes, {WAVE: 1}, spans, players, {}, True)
+    top = [{"spikes": spikes, "cds": [], "guild": "Топ", "duration": 60, "code": "TEST", "fight": 1}]
+    result = {"info": {"duration_s": 60}, "extras": {"site": "forever", "spikes": spikes}}
+    comparison = compare_with_top(result, top)
+    assert comparison["plan"][0]["top_n"] == 3
+
+
+def test_missing_buff_end():
+    from wcl_analyzer.forever_damage import active_saves, buff_spans
+
+    players = {1: {"name": "Друид", "role_ru": "DPS"}}
+    for typ in ("applybuff", "refreshbuff", "removebuff"):
+        events = [{"type": kind, "abilityGameID": 22812, "targetID": 1, "timestamp": t}
+                  for kind, t in (("applybuff", 1), (typ, 70))]
+        spans = buff_spans(events, lambda e: e["timestamp"], 100)
+        assert active_saves([(15, 1, WAVE)], {WAVE: 1}, spans, players, {})
+        assert not active_saves([(16, 1, WAVE), (40, 1, WAVE)], {WAVE: 1}, spans, players, {})
+
+
+def test_lethal_hit_precision():
+    from wcl_analyzer.raid import analyze_raid, fetch_raid_raw
+
+    raw = fetch_raid_raw(ForeverClient(), DEMO_URL, log=lambda *_: None)
+    for offset in (10040, 10060):
+        start = raw["fight"]["startTime"]
+        hit = {"timestamp": start + offset, "type": "damage", "sourceID": BOSS, "targetID": PID["Игрок"],
+               "abilityGameID": WAVE, "amount": 10}
+        raw["taken"] = [hit, dict(hit, timestamp=start + 50000, abilityGameID=SHARDS, amount=1000)]
+        raw["deaths"] = [dict(hit, type="death", killingAbilityGameID=WAVE)]
+        spikes = analyze_raid(raw)["extras"]["spikes"]
+        assert any(s["ability_id"] == WAVE and s["deaths"] == 1 for s in spikes)
+
+
 if __name__ == "__main__":
+    test_combined_report_site()
+    test_personal_count_in_top_plan()
+    test_missing_buff_end()
+    test_lethal_hit_precision()
     test_forever_saves()
     test_identical_personal_saves()
     test_plan_matches_damage_and_targets()

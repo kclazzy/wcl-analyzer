@@ -67,7 +67,8 @@ def buff_spans(events, rel, dur):
         typ = ev.get("type")
         if typ in ("applybuff", "refreshbuff", "removebuff") and key in active:
             start = active.pop(key)
-            spans[key].append((start, t, True))
+            expires = start + BUFF_DURATIONS[sid]
+            spans[key].append((start, min(t, expires), t <= expires))
         if typ in ("applybuff", "refreshbuff"):
             active[key] = t
     for (pid, sid), start in active.items():
@@ -107,4 +108,5 @@ def spike_coverage(spikes, schools, spans, players, casts_by_save, known):
         spike.pop("target_damage")
         covered = active_saves(hits, schools, spans, players, casts_by_save, spike["time"])
         spike["covered_by"] = spike["covered_self"] = [f"{c['name']} ({c['player']})" for c in covered]
-        spike["covered_ids"] = sorted({c["id"] for c in covered})
+        # active_saves уже убрал повторы ударов для каждой пары (игрок, сейв).
+        spike["covered_ids"] = sorted(c["id"] for c in covered)

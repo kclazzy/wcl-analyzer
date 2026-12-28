@@ -511,6 +511,7 @@ def analyze_raid(raw: dict, avoidable: set | None = None) -> dict:
     npc_actor = {aid for aid, a in actors.items() if a.get("type") == "NPC"}
     lust = None
     forever = raw.get("site") == "forever"
+    review_actions = []
     potion_uses = defaultdict(Counter)
     other_uses = defaultdict(Counter)
     hs_cast = Counter()
@@ -535,11 +536,18 @@ def analyze_raid(raw: dict, avoidable: set | None = None) -> dict:
             personal_casts[src].append((t, ab))
         potion = POTIONS.get(ab) if forever else None
         if potion or POTION_RE.search(name):
-            potion_uses[src][potion or name] += 1
+            drug = potion or name
+            potion_uses[src][drug] += 1
         elif drink := _drink_name(ab, name, forever):
-            other_uses[src][drink] += 1
+            drug = drink
+            other_uses[src][drug] += 1
         elif HEALTHSTONE_RE.search(name):
+            drug = name
             hs_cast[src] += 1
+        else:
+            continue
+        if forever:
+            review_actions.append(dict(t=round(t, 3), kind="drink", pid=src, id=ab, name=drug))
     # playerDetails бывает с нулём зелий у всех (новые зелья Warcraft Logs не считает) — тогда берём касты;
     # у игрока — большее из двух (пре-пот виден только в playerDetails)
     pot_from_details = any((p["potions"] or 0) > 0 for p in players.values())
@@ -547,7 +555,11 @@ def analyze_raid(raw: dict, avoidable: set | None = None) -> dict:
     kicks, disp = Counter(), Counter()
     for ev in raw.get("interrupts", []):
         if ev.get("type") == "interrupt" and owner(int(ev.get("sourceID", -1))) in players:
-            kicks[owner(int(ev["sourceID"]))] += 1
+            caster = owner(int(ev["sourceID"]))
+            kicks[caster] += 1
+            if forever and ev.get("extraAbilityGameID"):
+                sid = int(ev["extraAbilityGameID"])
+                review_actions.append(dict(t=round(rel(ev), 3), kind="kick", pid=caster, id=sid, name=nm(sid)))
     for ev in raw.get("dispels", []):
         if ev.get("type") == "dispel" and owner(int(ev.get("sourceID", -1))) in players:
             disp[owner(int(ev["sourceID"]))] += 1
@@ -765,6 +777,11 @@ def analyze_raid(raw: dict, avoidable: set | None = None) -> dict:
 
     extras = _raid_extras(raw, players, rows, deaths, casts_by, cast_tgt, last_hits, taken, tanks, dur, kill,
                           rel, nm, owner, avoidable, schools, potion_uses, other_uses)
+
+    if forever:
+        review_actions.extend(dict(t=round(t, 3), kind="enemy", id=sid, name=nm(sid))
+                              for sid, times in boss_cast_times.items() if sid > 1 for t in times)
+        extras["review_actions"] = review_actions
 
     # -------------------------------------------------------- что проверить
     act_vals = [x["active"] for x in rows if x["active"] is not None and x["role"] != "tank"]

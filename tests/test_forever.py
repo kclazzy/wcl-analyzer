@@ -701,12 +701,16 @@ def test_incident_data():
     t = raw["fight"]["startTime"] + 30000
     event = dict(timestamp=t, sourceID=BOSS, targetID=pid, abilityGameID=1305053)
     hit = dict(event, type="damage", amount=90, absorbed=10)
-    raw.update(taken=[hit, dict(hit, sourceID=pid), dict(hit, abilityGameID=1309636)],
+    raw.update(casts=[dict(event, type="cast", sourceID=pid, abilityGameID=17534)],
+               taken=[hit, dict(hit, sourceID=pid), dict(hit, abilityGameID=1309636)],
                personal_buffs=[dict(event, type="applybuff", timestamp=t-500, sourceID=pid, abilityGameID=642)],
-               interrupts=[dict(event, type="interrupt", extraAbilityGameID=444)],
+               interrupts=[dict(event, type="interrupt", sourceID=pid, extraAbilityGameID=444)],
                boss_casts=[dict(event, type="cast", abilityGameID=444)])
     raw["pulls"] = [dict(fight=raw["fight"], deaths=[dict(event, type="death")])]
     r = analyze_raid(raw, {1305053})
+    actions = r["extras"]["review_actions"]
+    assert [(a["kind"], a["id"]) for a in actions] == [("drink", 17534), ("kick", 444), ("enemy", 444)]
+    assert actions[0]["name"] == "Сильнейшее лечебное зелье" and actions[0]["pid"] == pid
     assert r["extras"]["incidents"] == [[30, pid, 1305053, 100, ["Божественный щит"]]]
     assert r["abilities"][0]["avoidable"]
     assert r["extras"]["missed_kicks"][0]["seconds"] == [30]

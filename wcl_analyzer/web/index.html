@@ -2776,10 +2776,10 @@ function reviewHitTable(g){
   return box(g.name+" · "+g.damage_type,
     g.errors ? "Проверьте позицию и назначение каждого игрока перед попаданием. Повторные тики учитываются отдельно." :
     "Сверьте назначение цели и тактику. Прочерк означает, что подходящая аура в логе не найдена.",
-    table(["Когда","Игрок","Роль","Урон","Личные сейвы","Разбор"],hits.map(h=>[
+    table(["Когда","Игрок","Роль","Урон","Личные сейвы","Химия на пулле","Разбор"],hits.map(h=>[
       mmss(h.t),esc(h.player.name),esc(h.player.role_ru),num(h.damage),
       h.saves===null?"Нет данных":esc(h.saves.join(", ")||"—"),
-      h.error?"Избегаемое попадание":h.player.role==="tank"?"Танк · без оценки":"Без оценки"
+      esc(h.player.pull_chemistry||"—"),h.error?"Избегаемое попадание":h.player.role==="tank"?"Танк · без оценки":"Без оценки"
     ]),{flag:i=>hits[i].error}));
 }
 
@@ -2790,12 +2790,112 @@ function reviewRule(g,rules){
     values.map(([v,label])=>'<option value="'+v+'"'+(rules[g.id]===v?' selected':'')+'>'+label+'</option>').join("")+'</select>';
 }
 
-function reviewContent(R,mode,rules){
+function reviewTimeline(R,mode,groups){
+  const keep = reviewWindow(R.info,R.deaths,mode);
+  const events = (R.extras.review_actions || []).filter(e=>keep(e.t));
+  for (const c of R.extras.raid_cds){
+    if (!keep(c.t)) continue;
+    const kind = c.id===1020?"immune":c.scope==="raid"?"raid":"save";
+    events.push({...c,kind});
+  }
+  for(const g of groups){
+    for(const hit of g.hits){
+      events.push({t:hit.t,kind:"damage",id:g.id,name:g.name,pid:hit.player.id,hit});
+    }
+  }
+  for(const d of R.deaths){
+    if(keep(d.t)) events.push({t:d.t,kind:"death",pid:d.id,id:d.ability_id,name:d.ability,review:d.review});
+  }
+  return events.sort((a,b)=>a.t-b.t);
+}
+
+function reviewPlayers(groups){
+  const people = new Map();
+  for(const g of groups){
+    for(const {player,error,damage} of g.hits){
+      if(!error) continue;
+      if(!people.has(player.id)) people.set(player.id,{player,count:0,damage:0,spells:new Set()});
+      const row = people.get(player.id);
+      row.count++;
+      row.damage+=damage;
+      row.spells.add(g.name);
+    }
+  }
+  return [...people.values()].sort((a,b)=>b.count-a.count || b.damage-a.damage);
+}
+
+function reviewCoverage(groups){
+  const relevant = groups.filter(g=>g.id>1 && g.hits.length);
+  return "Механик с попаданиями: "+relevant.length+". Без оценки: "+relevant.filter(g=>g.rule==="unknown").length+".";
+}
+
+function reviewNote(R,view,label){
+  const lines = [R.info.boss+" · "+R.info.difficulty+" · "+(R.info.kill?"килл":"вайп · "+label)];
+  if(view.kicks.length) lines.push("Проверить очередь прерываний — прошло кастов: "+view.kicks.length+
+    ". Первый — "+view.kicks[0].name+" ("+mmss(view.kicks[0].t)+").");
+  for(const g of view.groups.filter(g=>g.errors)){
+    const people = new Set(g.hits.filter(h=>h.error).map(h=>h.player.id));
+    lines.push("Проверить позиции на «"+g.name+"» — "+g.errors+" попаданий, игроков: "+people.size+".");
+    if(lines.length>=4) break;
+  }
+  if(lines.length===1) lines.push("По заданным правилам проблем не выявлено. Проверьте механики без оценки.");
+  lines.push(reviewCoverage(view.groups));
+  return lines.join("\n").replaceAll("@","@\u200b").slice(0,1950);
+}
+
+const REVIEW_TYPES = {enemy:"Каст противника",damage:"Урон",death:"Смерть",save:"Личный сейв",
+  raid:"Рейдовый сейв",immune:"Бабл",drink:"Расходник",kick:"Прерывание"};
+
+function reviewEvidence(e){
+  if(e.hit) return num(e.hit.damage)+(e.hit.error?" · избегаемое":"")+
+    (e.hit.saves?.length?" · "+esc(e.hit.saves.join(", ")):"");
+  const m = e.next_mechanic;
+  if(m) return esc(m.ability)+" через "+num(m.delay,2)+" с · "+esc(m.evidence);
+  if(e.review?.ready?.length) return "По расчёту были готовы: "+esc(e.review.ready.join(", "));
+  return "—";
+}
+
+function bindTimeline(root,R,mode,groups){
+  const events = reviewTimeline(R,mode,groups);
+  const players = new Map(R.players.map(p=>[p.id,p]));
+  const kinds = new Set(events.map(e=>e.kind));
+  root.innerHTML = '<label>Событие <select><option value="">Все события</option>'+
+    [...kinds].map(k=>'<option value="'+k+'">'+REVIEW_TYPES[k]+'</option>').join("")+
+    '</select></label> <label>Игрок <select><option value="">Весь рейд</option>'+
+    R.players.map(p=>'<option value="'+Number(p.id)+'">'+esc(p.name)+'</option>').join("")+
+    '</select></label><p class="sub">При выборе игрока видны также касты противников. Близость к баблу не доказывает предотвращение урона.</p><div data-page></div>';
+  const [kind,pid]=root.querySelectorAll("select"), page=root.querySelector("[data-page]");
+  const size=60;
+  let filtered;
+  function show(start){
+    const rows = filtered.slice(start,start+size);
+    page.innerHTML = table(["Время","Событие","Игрок","Способность","Подробности"],rows.map(e=>[
+      mmss(e.t),REVIEW_TYPES[e.kind],esc(players.get(e.pid)?.name||"—"),
+      spellLink(e.name,spellGuide({id:e.id},R.info.site).url),reviewEvidence(e)
+    ]),{flag:i=>rows[i].kind==="death"||rows[i].hit?.error})+
+      (filtered.length>size?'<button class="mini" data-prev>Назад</button> '+(start+1)+"–"+(start+rows.length)+
+      ' / '+filtered.length+' <button class="mini" data-next>Далее</button>':"");
+    for(const [selector,offset] of [["[data-prev]",-size],["[data-next]",size]]){
+      const b=page.querySelector(selector);
+      if(!b) continue;
+      b.disabled=start+offset<0 || start+offset>=filtered.length;
+      b.onclick=()=>show(start+offset);
+    }
+  }
+  function filter(){
+    filtered=events.filter(e=>(!kind.value||e.kind===kind.value)&&(!pid.value||!e.pid||e.pid===+pid.value));
+    show(0);
+  }
+  root.onchange=filter;
+  filter();
+}
+
+function reviewContent(R,mode,rules,label){
   const {groups,kicks} = reviewFight(R,mode,rules);
   const errors = groups.reduce((s,g)=>s+g.errors,0);
   const link = a=>spellLink(a.name,spellGuide({id:a.id},R.info.site).url);
   const main = box("Избегаемые попадания · "+errors+"   /   Пропущенные прерывания · "+kicks.length,
-    "Охват показывает, кого задела способность. Задайте правило по тактике босса. Учитываются только избегаемые попадания по нетанкам, включая поглощённый урон. Правила действуют в этой вкладке для данного босса и сложности на этом устройстве.",
+    reviewCoverage(groups)+" Охват показывает, кого задела способность. Задайте правило по тактике босса. Учитываются только избегаемые попадания по нетанкам, включая поглощённый урон. Правила действуют в этой вкладке для данного босса и сложности на этом устройстве.",
     table(["Механика","Правило","Ошибки","Последний удар","Урон","Попадания"],groups.map(g=>[
       link(g)+'<div class="sub">'+esc(g.damage_type)+" · "+esc(g.category)+"</div>",
       reviewRule(g,rules),g.rule==="avoid"?g.errors:"—",g.lethal,num(g.damage),
@@ -2804,7 +2904,13 @@ function reviewContent(R,mode,rules){
   const missed = kicks.length ? box("Проверьте очередь прерываний",
     "Каст прошёл, хотя эту же способность прерывали в бою. Проверьте, требовалось ли прерывание.",
     table(["Время","Способность"],kicks.map(k=>[mmss(k.t),link(k)]))) : "";
-  return {groups,html:main+'<div data-episodes></div>'+missed+reviewWipeTable(reviewWipes(R.pulls,mode))};
+  const people = reviewPlayers(groups);
+  const playerTable = people.length ? box("Избегаемые попадания по игрокам","По выбранным правилам. Показаны только игроки с попаданиями.",
+    table(["Игрок","Попадания","Урон","Механики","Химия на пулле"],people.map(p=>[
+      esc(p.player.name),p.count,num(p.damage),esc([...p.spells].join(", ")),esc(p.player.pull_chemistry||"—")
+    ]))) : "";
+  const timeline = '<details class="box" data-timeline><summary>Шкала боя · действия игроков и противников</summary><div></div></details>';
+  return {groups,html:discordBox(reviewNote(R,{groups,kicks},label))+timeline+main+'<div data-episodes></div>'+playerTable+missed+reviewWipeTable(reviewWipes(R.pulls,mode))};
 }
 
 function bindReview(panel,R){
@@ -2819,8 +2925,14 @@ function bindReview(panel,R){
   const limit = panel.querySelector("select"), body = panel.querySelector("[data-review]");
   let selected;
   function paint(){
-    const view = reviewContent(R,limit.value,rules);
+    const view = reviewContent(R,limit.value,rules,limit.selectedOptions[0].text);
     body.innerHTML = view.html;
+    const timeline = body.querySelector("[data-timeline]");
+    timeline.ontoggle = ()=>{
+      if(!timeline.open) return;
+      bindTimeline(timeline.querySelector("div"),R,limit.value,view.groups);
+      timeline.ontoggle=null;
+    };
     const episodes = body.querySelector("[data-episodes]");
     const detail = id=>{
       selected = id;

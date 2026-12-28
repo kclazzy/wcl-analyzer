@@ -164,7 +164,6 @@ assert.equal(context.scoreLabel({total:0}),"0/100");
 assert.equal(context.scoreLabel(null),"—");
 
 // Вкладка разбора Forever. Одинаковая граница для всех событий текущего боя.
-vm.runInContext(code("function reviewKey(", "function renderRaid(R)"), context);
 const raidReview = {
   info:{site:"forever", encounter:7, difficulty:"H", duration_s:60, kill:false},
   players:[{id:1,role:"tank"},{id:2,role:"dps"}],
@@ -196,3 +195,18 @@ assert.equal(context.reviewWipes(tries,"all").rows.length,2);
 assert.equal(context.reviewWipes(tries,"2").rows[0].count,2);
 assert.equal(context.reviewWipes(tries,"1").rows[0].count,1);
 assert.equal(context.reviewWipes(tries,"all").rows[0].pulls.size,1);
+raidReview.info.kill=false;
+raidReview.extras.review_actions=[{t:14,kind:"drink",pid:2},{t:2,kind:"enemy"},{t:52,kind:"kick",pid:1}];
+raidReview.extras.raid_cds=[{t:10,id:1020,pid:2,scope:"personal"}];
+const events=context.reviewTimeline(raidReview,"tail",reportFor("tail").groups);
+assert.equal(events.map(e=>e.kind).join(","),"enemy,damage,immune,drink,damage,death,damage");
+assert.equal(context.reviewTimeline(raidReview,"1",reportFor("1").groups).length,6);
+context.mmss=String;
+assert.match(context.reviewNote(raidReview,reportFor("tail"),"Без конца"),/Без конца/);
+const unknownReview = reportFor("all",{11:"required"});
+assert.match(context.reviewNote(raidReview,unknownReview,"Все"),/Без оценки: 1/);
+const peopleReview=context.reviewPlayers(reportFor("all").groups);
+assert.equal(peopleReview.length,1);
+assert.equal(peopleReview[0].player.id,2);
+assert.equal(peopleReview[0].count,2);
+assert.equal(peopleReview[0].damage,140);

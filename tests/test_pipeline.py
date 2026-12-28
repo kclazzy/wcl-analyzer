@@ -2199,6 +2199,39 @@ if __name__ == "__main__":
     test_analysis_quality()
 
 
+def test_rotation_score():
+    from wcl_analyzer.demo import demo_logs
+    tops, me = demo_logs(5)
+    ref = build_reference(tops, me=me)
+
+    def score():
+        return compare(me, ref, calibrate=False).brief["rotation_score"]
+
+    original = score()
+    assert 0 < original["total"] < 100
+    assert [x["weight"] for x in original["parts"]] == [30, 45, 25]
+    assert sum(x["points"] for x in original["parts"]) == original["total"]
+    assert original["n"] == 5
+    me.dps *= 2
+    assert score() == original
+    me.casts = [c for c in me.casts if ref.spells.get(c.id) is None or
+                ref.spells[c.id].category != "offensive"]
+    without_cd = score()
+    assert without_cd["parts"][2]["points"] == 0 and without_cd["total"] < original["total"]
+    uses = ref.agg["cd_uses"]
+    ref.agg["cd_uses"] = {}
+    assert [x["weight"] for x in score()["parts"]] == [40, 60]
+    ref.agg["cd_uses"] = uses
+    me.site_url = "https://forever.warcraftlogs.com"
+    assert score() is None
+    me.site_url = None
+    me.spec = "Fire"
+    assert score() is None
+    me.spec = "Frost"
+    me.casts = []
+    assert score() is None
+
+
 def test_raid_rotation():
     """Ротация всего рейда: все DPS разобраны, общие проблемы найдены, Excel собирается."""
     import json
@@ -2503,6 +2536,7 @@ def test_events_multi_no_unused_var():
 
 
 if __name__ == "__main__":
+    test_rotation_score()
     test_raid_rotation()
 
 

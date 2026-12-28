@@ -18,6 +18,7 @@ from . import stats as _st
 from .logs import PlayerLog, merge_intervals
 from .metrics import CATEGORY_RU, compute_metrics, med, pct
 from .reference import Reference, aggregate, phase_rel
+from .rotation_score import rotation_score
 
 LEVELS = ["LOW", "MEDIUM", "HIGH"]
 BURST_KIND = {"trinket": "Тринкет", "potion": "Зелье", "racial": "Расовая", "lust": "Жажда крови"}
@@ -310,6 +311,7 @@ def _collect(me: PlayerLog, mm: dict, ref: Reference) -> tuple[list[Finding], di
                         "ref_delay": ref_delay, "charges": info.charges})
         # Ожидаемое число применений эталона, пересчитанное на моё живое время
         exp_uses = (uses["median"] or 0) * min(1.0, alive / max(1.0, agg["duration"]["median"] or alive))
+        cd_rows[-1]["expected"] = exp_uses
         short = exp_uses - mine["used"]
         if short >= 1 and info.category in ("offensive", "racial", "trinket"):
             imp = None
@@ -922,7 +924,7 @@ def _summary(r: CompareResult) -> list[dict]:
             return sum(x["used"] for x in u) / max(1, sum(x["ideal"] for x in u))
         rows.append({"metric": "Использование кулдаунов", "fmt": "pct", "better": "higher",
                      "my": eff(mm), "ref": med([eff(m) for m in r.ref.metrics])})
-    if mm["resource"] and agg["resource"]:
+    if mm["resource"] and mm["resource"]["overcap"] is not None and agg["resource"] and agg["resource"]["overcap"]["median"] is not None:
         rows.append({"metric": "Ресурс без переполнения", "fmt": "pct", "better": "higher",
                      "my": 1 - mm["resource"]["overcap"], "ref": 1 - (agg["resource"]["overcap"]["median"] or 0)})
     rows.append({"metric": "Активное время (без простоя)", "fmt": "pct", "better": "higher",
@@ -1044,7 +1046,7 @@ def _brief(r: CompareResult) -> dict:
     weak = [c["criterion"] for c in rel["criteria"] if c["level"] in ("LOW", "MEDIUM")]
     quant = sum(f.impact for f in r.findings if f.impact and not f.noise and not f.context)
     noise_n = sum(1 for f in r.findings if f.noise)
-    return {"verdict": verdict, "gap": gap, "reliability": rel["overall"],
+    return {"rotation_score": rotation_score(r), "verdict": verdict, "gap": gap, "reliability": rel["overall"],
             "reliability_note": ("слабые места: " + ", ".join(weak[:3])) if weak else "все критерии в норме",
             "actions": actions, "good": good[:2], "context": context,
             "explained": quant, "noise_hidden": noise_n,

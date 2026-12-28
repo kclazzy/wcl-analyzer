@@ -11,6 +11,7 @@ from openpyxl.styles import Font, PatternFill
 from openpyxl.utils import get_column_letter
 
 from .names_ru import cls_ru, spec_ru
+from .excel_comparison import REVIEW_HEADERS, review_values
 from .excel_report import BORDER, F_1, F_INT, F_PCT, FONT, Sheet, _mmss, _v
 
 RED = PatternFill("solid", fgColor="FFC7CE")
@@ -21,52 +22,6 @@ def _mmss_val(t: float) -> str:
     return f"{int(t // 60)}:{int(t % 60):02d}"
 F_RATIO = '0.0"×"'
 ROLE_COLOR = {"Танк": "4F7CC0", "Лекарь": "2F8F4E", "DPS": "E39B2F"}
-
-
-REVIEW_HEADERS = ["Пиков под защитой", "Пиков с доступным сейвом", "Смерти без конца вайпа", "Без защиты", "Химия по школам"]
-
-
-def _review_values(raid, player):
-    score = raid["extras"]["survival"].get(str(player["id"]), {})
-    return [score.get("covered"), score.get("eligible"), player["early_deaths"],
-            ", ".join(score.get("missed", [])), player["protection"]]
-
-
-def write_player_comparison(wb, raids):
-    """Одна строка на участника боя. ID игрока общий для боссов одного отчёта."""
-    review = REVIEW_HEADERS if "survival" in raids[0].get("extras", {}) else []
-    s = Sheet(wb, "Игроки × боссы", raids[0]["info"]["demo"],
-              {"A": 22, "B": 10, "C": 15, "D": 13, "E": 28, "F": 18, "G": 12, "H": 12,
-               "I": 15, "J": 12, "K": 12, "L": 48, "M": 48, "N": 48, "O": 20, "P": 26, "Q": 24, "R": 48, "S": 55,
-               "T": 20, "U": 20, "V": 20})
-    s.title("Игроки × боссы", "Показаны разобранные бои. Эффекты на пулле и применения зелий учитываются отдельно.")
-    rows = []
-    for raid in raids:
-        info = raid["info"]
-        for p in raid["players"]:
-            rows.append([p["name"], p["id"], cls_ru(p["cls"]), p["role_ru"], info["boss"],
-                         info["difficulty"], round(p["dps"]), round(p["hps"]), p["taken"], p["deaths"],
-                         p["potions"], p["pull_chemistry"], p["potion_names"], p["other_uses"]])
-            if review:
-                rows[-1].extend(_review_values(raid, p))
-            rotation = p.get("rotation") or {}
-            rows[-1].extend([p.get("parse"), p.get("bracket"), rotation["cpm"] if rotation.get("count") else None])
-    headers = ["Игрок", "ID WCL", "Класс", "Роль", "Босс", "Сложность", "DPS", "HPS",
-               "Получено урона", "Смерти", "Зелий", "Химия на пулле", "Зелья за бой", "Другие применения", *review,
-               "Процентиль WCL", "По экипировке", "Касты в минуту"]
-    first, last = s.table(headers, rows)
-    s.ws.auto_filter.ref = f"A{first - 1}:{get_column_letter(len(headers))}{last}"
-    s.ws.freeze_panes = f"B{first}"
-    totals = Sheet(wb, "Урон рейда", raids[0]["info"]["demo"],
-                   {"A": 30, "B": 20, **{c: 18 for c in "CDEFGHIJK"}})
-    totals.title("Полученный урон всего рейда", "Урон и темп без поглощения. В последнем столбце учтено поглощение.")
-    data = []
-    for raid in raids:
-        info, a = raid["info"], raid["summary"]["incoming"]
-        data.append([info["boss"], info["difficulty"], "Килл" if info["kill"] else "Вайп", info["duration"],
-                     info["size"], a["damage"], a["dtps"], a["per_player"], a["tanks"], a["absorbed"], a["total"]])
-    totals.table(["Босс", "Сложность", "Итог", "Время", "Игроков", "Урон", "Урон/с", "На игрока/с",
-                  "Из них танкам", "Поглощено", "С поглощением"], data)
 
 
 def write_raid_workbook(R: dict, path: str | Path, wb=None) -> Path:
@@ -441,7 +396,7 @@ def _players(wb, R, demo):
                      f'=IF(D{{r}}="Танк","",IFERROR(T{{r}}/AVERAGEIFS($T${first}:$T${last},$D${first}:$D${last},"<>Танк"),""))'])
         rows[-1].extend([p.get("pull_chemistry"), p.get("potion_names"), p.get("other_uses")])
         if review:
-            rows[-1].extend(_review_values(R, p))
+            rows[-1].extend(review_values(R, p))
     f, l = s.table(["Игрок", "Класс", "Спек", "Роль", "ilvl", "Урон", "DPS", "Лечение", "HPS", "Активное время",
                     "Парс", "Смертей", "Первая смерть, с", "Первая смерть", "Зелья", "Камни", "Прерывания",
                     "Диспелы", "Получено урона", "От выборочных механик", "× среднего", "Химия на пулле", "Зелья за бой", "Другие применения", *review], rows,

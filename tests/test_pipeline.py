@@ -724,7 +724,13 @@ def test_fight_mode():
     web._run_player_all = fake_all
     try:
         job4 = {"id": "fight4", "log": [], "progress": 0.0, "state": "running"}
-        web._run_fight(job4, {"mode": "fight", "fight": "all", "demo": True, "actor": "all", "ref": "top1"}, None, job4["log"].append)
+        # В старом APK есть экспорт босса, но нет экспорта сводной таблицы.
+        from unittest.mock import patch
+        from types import SimpleNamespace
+        from wcl_analyzer.excel_raid import write_raid_workbook
+        legacy = SimpleNamespace(write_raid_workbook=write_raid_workbook)
+        with patch.dict(sys.modules, {"wcl_analyzer.excel_raid": legacy}):
+            web._run_fight(job4, {"mode": "fight", "fight": "all", "demo": True, "actor": "all", "ref": "top1"}, None, job4["log"].append)
     finally:
         web._run_player_all = o_all
     R4 = job4["result"]
@@ -733,6 +739,7 @@ def test_fight_mode():
     assert R4["kinds"] == {"b0": "raid"} and R4["titles"]["b0"] == b0["info"]["boss"] and R4["info"]["code"]
     assert b0["brief"] and b0["extras"]["plan"], "у босса — тот же полный разбор, что у одиночного лога"
     assert seen["partial4"]["parts"].keys() == {"b0"} and seen["partial4"]["pending"] == "pall"
+    assert "xlsx" in job4, job4["log"][-3:]
     workbook = load_workbook(io.BytesIO(job4["xlsx"]))
     names = workbook.sheetnames
     comparison = workbook["Игроки × боссы"]

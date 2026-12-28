@@ -699,7 +699,7 @@ function metaOf(it){
 const reportCode = url => ((String(url || "").match(/reports\/(?:a:)?([A-Za-z0-9]{8,})/) || [])[1] || "");
 function fightKey(R){
   if (!R || R.mode !== "fight" || R.all_bosses || !R.params || !R.params.fight || R.params.fight === "all") return null;
-  return reportCode(R.params.url) + "#" + R.params.fight;
+  return reportWowheadSite(R) + ":" + reportCode(R.params.url) + "#" + R.params.fight;
 }
 async function histTx(mode, fn, stores = ["history"]){
   try {
@@ -844,7 +844,7 @@ async function pullSwitch(){
   const R = FIGHT_STATE.R, host = $("#result");
   staleClear();
   if (!R || host.hidden || R.mode !== "fight" || !inspected || allFights()) return;
-  const want = reportCode(inspected.url) + "#" + $("#fight").value, shown = fightKey(R);
+  const want = fightKey({mode:"fight",params:{url:inspected.url,fight:$("#fight").value}}), shown = fightKey(R);
   if (!shown || shown === want) return;
   if (!RUNNING) {
     try {
@@ -1527,7 +1527,7 @@ function showFightTab(userClick){
   const part = R.parts[k], live = !R._hid;
   quietScroll(() => {
     if (part) {
-      const sub = {...part, excel: live ? "#excel-pending" : "#excel-" + R._hid, _hid: R._hid, _created: R._created};
+      const sub = {...part, site:reportWowheadSite(part,R), excel: live ? "#excel-pending" : "#excel-" + R._hid, _hid: R._hid, _created: R._created};
       if (sub.alt) sub.alt = {...sub.alt, excel: live ? "#excelalt-pending" : "#excelalt-" + R._hid};
       ({raid: renderRaid, rot: renderRaidRot, player: render, saves: renderSaves, pall: renderPlayerAll})[(R.kinds || {})[k] || k](sub);
     } else if ((R.errors || {})[k]) {
@@ -1719,22 +1719,30 @@ function render(R){
 
 const WOWHEAD_PATHS = /*WOWHEAD_PATHS*/{};
 
-function reportWowheadSite(R){
-  for (const url of [R.source_url, R.info?.url, R.info?.base?.url]) {
-    const host = /^https?:\/\/([a-z0-9.-]+)\.warcraftlogs\.com(?=[:/?#]|$)/i.exec(url || "");
-    const site = host?.[1].toLowerCase().split(".").find(key => key !== "www" && Object.prototype.hasOwnProperty.call(WOWHEAD_PATHS, key));
-    if (site) return site;
+const SPELL_SLUGS = /*SPELL_SLUGS*/{};
+
+function reportWowheadSite(R, parent){
+  const valid = key => key && key !== "www" && Object.prototype.hasOwnProperty.call(WOWHEAD_PATHS,key);
+  const reports = [R,parent].filter(Boolean);
+  for (const r of reports) {
+    for (const url of [r.source_url,r.params?.url,r.info?.url,r.info?.base?.url]) {
+      const host = /^(?:https?:\/\/)?([a-z0-9.-]+)\.warcraftlogs\.com(?=[:/?#]|$)/i.exec(String(url || "").trim());
+      const site = host?.[1].toLowerCase().split(".").find(valid);
+      if (site) return site;
+    }
   }
-  return [R.info?.site, R.extras?.site].find(key => key && key !== "www") || "www";
+  return reports.flatMap(r=>[r.info?.site,r.extras?.site,r.params?.site,r.site]).find(valid) || "www";
 }
 
 function spellGuide(g, site){
-  const match = /^https:\/\/www\.wowhead\.com(?:\/[a-z-]+)?\/ru\/spell=(\d+)(?=\/|$)/.exec(g.url || "");
+  const match = /^https?:\/\/(?:www\.)?wowhead\.com(?:\/[a-z0-9-]+)?(?:\/[a-z]{2})?\/spell=(\d+)(?=[/?#]|$)/i.exec(g.url || "");
   const id = Number(g.id || match?.[1]);
-  if (!(id > 1)) return g;
-  const url = "https://www.wowhead.com" + (WOWHEAD_PATHS[site] || "") + "/ru/spell=" + id;
-  const same = g.url === url || g.url?.startsWith(url + "/");
-  return same ? {...g, id, site, src:"wowhead"} : {id, site, url, src:"wowhead"};
+  if (!Number.isSafeInteger(id) || id <= 1) return g;
+  const base = "https://www.wowhead.com" + (WOWHEAD_PATHS[site] || "") + "/ru/spell=" + id;
+  const slug = SPELL_SLUGS[site]?.[id];
+  const same = g.url === base || g.url?.startsWith(base + "/");
+  const url = same && g.url !== base ? g.url : base + (slug ? "/" + slug : "");
+  return {...(same ? g : {}),id,site,url,src:"wowhead"};
 }
 
 function mechanicLink(name, url, site, id){
@@ -1792,9 +1800,10 @@ document.addEventListener("click", e => {
       .then(r => {
         if (p) p.textContent = r.desc || "Wowhead не вернул описание. Откройте способность по ссылке ниже.";
         if (r.url) {
-          d.querySelector("a.gsrc").href = r.url;
+          const url = spellGuide({id:d.dataset.sid,url:r.url},d.dataset.site).url;
+          d.querySelector("a.gsrc").href = url;
           const link = [...box.querySelectorAll("a[data-spell-name]")].find(a => a.dataset.spellName === b.dataset.k);
-          if (link) link.href = r.url;
+          if (link) link.href = url;
         }
       })
       .catch(() => { if (p) p.textContent = "Описание не загрузилось — нет связи с Wowhead. Откройте способность по ссылке."; d.dataset.loaded = ""; });
@@ -2580,7 +2589,7 @@ function renderRaid(R){
   const site = reportWowheadSite(R);
   const guideInfo = Object.fromEntries([...new Set([...Object.keys(R.guide_links || {}), ...Object.keys(R.guide_info || {})])].map(name => {
     const guide = R.guide_info?.[name] || {url:R.guide_links[name], video:R.guide_videos?.[name], src:"mt"};
-    return [name, guide.src === "mt" ? guide : spellGuide(guide, site)];
+    return [name, guide.src === "mt" && !/wowhead\.com\//i.test(guide.url) ? guide : spellGuide(guide, site)];
   }));
   const outcome = I.kill ? "килл" : (I.boss_pct!=null ? `вайп на ${num(I.boss_pct,1)}% здоровья босса` : "вайп");
   const tabs = [["r-sum","Обзор"],["r-cd","Полученный урон и сейвы"],["r-dmg","Нанесение урона"],["r-tank","Танки"],["r-heal","Лекари"],["r-kick","Прерывания"],["r-pl","Игроки"],["r-mech","Механики"],["r-death","Смерти"],["r-pull","Пуллы"]];
@@ -2664,7 +2673,7 @@ function renderRaid(R){
   /* Вкладка «Полученный урон и сейвы»: топ вашей сложности или эпохальный (переключатель) */
   const savesTab = alt => {
     const vs = alt ? X.vs_top_alt : X.vs_top;
-    const Pd = {info:R.info, source_url:R.source_url, extras:{...X, vs_top:vs, plan: vs ? vs.plan : X.plan},
+    const Pd = {site, info:R.info, source_url:R.source_url, extras:{...X, vs_top:vs, plan: vs ? vs.plan : X.plan},
                 brief: (alt ? X.saves_brief_alt : X.saves_brief) || []};
     const pane = $("#p-r-cd");
     charts.filter(c => c.canvas && c.canvas.id === "cRaidDmg").forEach(c => { c.destroy(); charts.splice(charts.indexOf(c), 1); });

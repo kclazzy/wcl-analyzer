@@ -25,6 +25,7 @@ vm.createContext(context);
 
 const code = (start, end) => html.slice(html.indexOf(start), html.indexOf(end, html.indexOf(start)));
 vm.runInContext(code("function reportWowheadSite(", "document.addEventListener(\"click\", e => {"), Object.assign(context, {
+  SPELL_SLUGS: {forever:{1305053:"shadow-barrage"}},
   WOWHEAD_PATHS: {www:"", forever:"/forever", classic:"/mop-classic"},
 }));
 vm.runInContext(code("function mrtNote(", "function mrtBlock(")
@@ -122,3 +123,19 @@ assert.match(selector,/0:26/);
 assert.equal(context.damageChange(0,20),"—");
 assert.equal(context.damageChange(200,150),"−25%");
 assert.equal(context.damageChange(100,130),"+30%");
+
+const shadow = "https://www.wowhead.com/ru/spell=1305053";
+const shadowForever = "https://www.wowhead.com/forever/ru/spell=1305053/shadow-barrage";
+const savedFight = {mode:"fight",params:{url:"https://ru.forever.warcraftlogs.com/reports/ABCDEFGH",fight:2}};
+assert.equal(context.reportWowheadSite(savedFight),"forever");
+assert.equal(context.reportWowheadSite({info:{site:"www"}},savedFight),"forever");
+assert.equal(context.reportWowheadSite({params:{site:"classic"}}),"classic");
+assert.equal(context.reportWowheadSite({info:{url:"https://www.warcraftlogs.com/reports/ABCDEFGH"}}),"www");
+assert.equal(context.spellGuide({url:shadow+"?test=1"},"forever").url,shadowForever);
+assert.equal(context.spellGuide({url:shadowForever},"www").url,shadow);
+assert.equal(context.spellGuide({url:shadow},"classic").url,shadow.replace("/ru/","/mop-classic/ru/"));
+assert.equal(context.spellGuide({url:shadowForever},"forever").url,shadowForever);
+assert.match(context.mechanicLink("Shadow Barrage",shadow,"forever"),/forever\/ru\/spell=1305053\/shadow-barrage"/);
+vm.runInContext(code("const reportCode =", "async function histTx("), context);
+assert.notEqual(context.fightKey(savedFight), context.fightKey({...savedFight,params:{...savedFight.params,
+  url:"https://www.warcraftlogs.com/reports/ABCDEFGH"}}));

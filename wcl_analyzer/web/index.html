@@ -2510,6 +2510,35 @@ function renderKicks(K, el){
         r.wasted >= 3 ? `<span class="worse">${num(r.wasted)}</span>` : num(r.wasted)]), {num:[2,3,4], empty:"Прерываний не было."}))}`;
 }
 
+function deathPanel(deaths){
+  if (!deaths.some(d=>d.review)) return "";
+  return `<div class="box"><h3>Последние 10 секунд перед смертью</h3>
+    <label>Игрок и время смерти
+    <select data-death style="width:100%;margin:8px 0 16px">${deaths.map((d,i)=>d.review ?
+      `<option value="${i}">${esc(d.time)} · ${esc(d.player)} · ${esc(d.ability)}${d.wipe_tail?" · конец вайпа":""}</option>` : "").join("")}</select></label>
+    <div data-death-body></div></div>`;
+}
+
+function deathBody(d){
+  const r = d.review;
+  const list = a => a == null ? "Нет данных" : esc(a.join(", ") || "—");
+  const stat = (title,value) => '<div class="kpi"><b>'+(value==null?"Нет данных":num(value))+'</b><span>'+title+'</span></div>';
+  const rows = r.events.map(e=>{
+    const hit = e.type==="damage", heal = e.type==="heal";
+    const value = hit ? '<b class="worse">−'+num(e.amount)+'</b>' : heal ? '<b class="better">+'+num(e.amount)+'</b>' : "—";
+    const spell = spellGuide({url:e.url},"forever");
+    return [(e.ms/1000).toFixed(3).replace(".",","),esc(e.kind),
+      spellLink(e.name,spell.id ? spell.url : null)+(e.school?'<div class="hint">'+esc(e.school)+'</div>':""),
+      value+(e.absorbed?'<div class="hint">Поглощено '+num(e.absorbed)+'</div>':""),esc(e.source)];
+  });
+  return `<div class="kpis">${stat("Урон без поглощения",r.damage)}${stat("Поглощено",r.absorbed)}${stat("Лечение без избыточного",r.healing)}</div>
+    <p><b>Под защитой</b> · ${list(r.protected)}<br><b>Готовы по расчёту</b> · ${list(r.ready)}<br><b>На перезарядке</b> · ${list(r.cooldown)}</p>
+    <details><summary>Активные бафы перед смертью</summary><p>${list(r.active)}</p></details>
+    <p class="hint">Отсчёт от смерти в секундах. Сейвы подобраны по школе последнего удара. Расчёт отката по кастам не учитывает ограничения контроля и сбросы. Бафы восстановлены по журналу.</p>
+    ${table(["Секунды","Событие","Способность","Величина","Источник"],rows,{empty:"Нет событий в этом окне."})}
+    <p class="worse"><b>0,000 · Смерть</b> · ${esc(d.ability)}</p>`;
+}
+
 function renderRaid(R){
   charts.splice(0).forEach(c => c.destroy());
   const I = R.info, S = R.summary, fd = S.first_death;
@@ -2687,11 +2716,17 @@ function renderRaid(R){
   const lanes = R.lanes, ly = Object.fromEntries(lanes.map((l,i)=>[l, lanes.length-i]));
   const laneColor = ["#C9423A","#D2691E","#1F8A7E","#4F7CC0","#7A4FB5","#5C6781"];
   $("#p-r-death").innerHTML = `
+    ${deathPanel(R.deaths)}
     ${box("Смерти и механики на одной оси", "Крестики — смерти, ромб — героизм, точки — моменты урона от самых опасных механик.", '<div class="chart" style="height:320px"><canvas id="cRaidTl"></canvas></div>')}
     ${box("Смерти", "Урон за 5 секунд до смерти и последние действия игрока за 10 секунд.",
       table(["№","Время","Игрок","Причина","Урон за 5 с","Последние действия",""], R.deaths.map(d=>[d.n, d.time, `${esc(d.player)}<div class="ps" style="font-size:13.5px;color:var(--muted)">${esc(d.role)}, ${esc(who(d.cls, d.spec))}</div>`,
         esc(d.ability), d.sources.map(x=>`${esc(x.name)}: ${num(x.damage)}`).join("<br>"), esc(d.last_casts.join(" → ")||"—"),
         d.first?'<span class="sev s5">первая смерть</span>':d.wipe_tail?'<span class="sev s1">конец вайпа</span>':""]), {empty:"В этом бою никто не умер."}))}`;
+  const picker = $("#p-r-death select[data-death]");
+  if (picker) {
+    picker.onchange = () => { $("#p-r-death [data-death-body]").innerHTML = deathBody(R.deaths[picker.value]); };
+    picker.onchange();
+  }
   chart("cRaidTl", {type:"scatter", data:{datasets:lanes.map((l,i)=>({label:l, data:R.timeline.filter(e=>e.lane===l).map(e=>({x:e.t, y:ly[l], e})),
       pointStyle: l==="Смерти"?"crossRot":(l==="Героизм"||l==="Жажда крови")?"rectRot":"circle", pointRadius: l==="Смерти"?9:6, borderWidth: l==="Смерти"?3:1,
       backgroundColor:laneColor[i%laneColor.length], borderColor:laneColor[i%laneColor.length]}))},

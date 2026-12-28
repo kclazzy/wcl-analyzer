@@ -112,3 +112,10 @@ assert.equal(context.weekComparison(current,[{...previous,players:[...previous.p
 assert.equal(context.scoreText({covered:1,eligible:4}),"25% (1/4)");
 assert.equal(context.scoreText(undefined),"—");
 assert.ok(!context.scoreText({covered:"<img>",eligible:4}).includes("<img>"));
+
+vm.runInContext(code("function deathPanel(", "function renderRaid(R)"), context);
+assert.equal(context.deathPanel([{player:"А"}]), "");
+const selector = context.deathPanel([{n:1, player:"А", time:"0:20", review:{}},
+                                     {n:2, player:"А", time:"0:26", review:{}}]);
+assert.match(selector,/0:20/);
+assert.match(selector,/0:26/);

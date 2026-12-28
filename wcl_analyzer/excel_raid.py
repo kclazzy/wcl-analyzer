@@ -23,6 +23,25 @@ F_RATIO = '0.0"×"'
 ROLE_COLOR = {"Танк": "4F7CC0", "Лекарь": "2F8F4E", "DPS": "E39B2F"}
 
 
+def write_player_comparison(wb, raids):
+    """Одна строка на участника боя. ID игрока общий для боссов одного отчёта."""
+    s = Sheet(wb, "Игроки × боссы", raids[0]["info"]["demo"],
+              {"A": 22, "B": 10, "C": 15, "D": 13, "E": 28, "F": 18, "G": 12, "H": 12,
+               "I": 15, "J": 12, "K": 12, "L": 48, "M": 48, "N": 48})
+    s.title("Игроки × боссы", "Показаны разобранные бои. Эффекты на пулле и применения зелий учитываются отдельно.")
+    rows = []
+    for raid in raids:
+        info = raid["info"]
+        for p in raid["players"]:
+            rows.append([p["name"], p["id"], cls_ru(p["cls"]), p["role_ru"], info["boss"],
+                         info["difficulty"], round(p["dps"]), round(p["hps"]), p["taken"], p["deaths"],
+                         p["potions"], p["pull_chemistry"], p["potion_names"], p["other_uses"]])
+    first, last = s.table(["Игрок", "ID WCL", "Класс", "Роль", "Босс", "Сложность", "DPS", "HPS",
+                           "Получено урона", "Смерти", "Зелий", "Химия на пулле", "Зелья за бой", "Другие применения"], rows)
+    s.ws.auto_filter.ref = f"A{first - 1}:N{last}"
+    s.ws.freeze_panes = f"B{first}"
+
+
 def write_raid_workbook(R: dict, path: str | Path, wb=None) -> Path:
     own = wb is None   # wb передан — листы дописываются в общую книгу (разбор боя целиком)
     if own:
@@ -363,7 +382,7 @@ def _fmt(t):
 def _players(wb, R, demo):
     s = Sheet(wb, "Игроки", demo, {"A": 16, "B": 13, "C": 15, "D": 9, "E": 8, "F": 14, "G": 11, "H": 14, "I": 11,
                                    "J": 11, "K": 9, "L": 9, "M": 11, "N": 10, "O": 8, "P": 8, "Q": 11, "R": 9,
-                                   "S": 14, "T": 14, "U": 11})
+                                   "S": 14, "T": 14, "U": 11, "V": 48, "W": 48, "X": 48})
     I = R["info"]
     s.title("Игроки рейда", "DPS и HPS считаются формулами от урона, лечения и длительности боя.")
     dur_row = s.row
@@ -382,9 +401,10 @@ def _players(wb, R, demo):
                      _mmss("M").replace("—", ""), p["potions"], p["healthstones"], p["interrupts"],
                      p["dispels"], p["taken"], p["selective"],
                      f'=IF(D{{r}}="Танк","",IFERROR(T{{r}}/AVERAGEIFS($T${first}:$T${last},$D${first}:$D${last},"<>Танк"),""))'])
+        rows[-1].extend([p.get("pull_chemistry"), p.get("potion_names"), p.get("other_uses")])
     f, l = s.table(["Игрок", "Класс", "Спек", "Роль", "ilvl", "Урон", "DPS", "Лечение", "HPS", "Активное время",
                     "Парс", "Смертей", "Первая смерть, с", "Первая смерть", "Зелья", "Камни", "Прерывания",
-                    "Диспелы", "Получено урона", "От выборочных механик", "× среднего"], rows,
+                    "Диспелы", "Получено урона", "От выборочных механик", "× среднего", "Химия на пулле", "Зелья за бой", "Другие применения"], rows,
                    [None, None, None, None, F_1, F_INT, F_INT, F_INT, F_INT, F_PCT, F_PCT, F_INT, F_1, None,
                     F_INT, F_INT, F_INT, F_INT, F_INT, F_INT, F_RATIO])
     s.ws.conditional_formatting.add(f"J{f}:J{l}", FormulaRule(

@@ -86,3 +86,12 @@ assert.equal(context.spellGuide(oldRime, "www").desc, "Retail");
 const cell = context.mechanicLink("Rime Slam", oldRime.url, rimeSite);
 assert.match(cell, /href="https:\/\/www\.wowhead\.com\/forever\/ru\/spell=1302623"/);
 assert.match(cell, /data-sid="1302623" data-site="forever"/);
+
+const first = {id: 1, name: "Лёд", role: "dps", potion_names: "Зелье маны ×2"};
+const second = {id: 2, name: "Лёд", role: "healer", potion_names: "Зелье защиты ×1"};
+const raids = [{players:[first, second]}, {players:[second]}];
+const comparison = context.compareRaidPlayers(raids, "", "");
+assert.equal(comparison.length, 2);
+assert.equal(comparison.find(r => r.id === 1).cells[1], undefined);
+assert.equal(context.compareRaidPlayers(raids, "healer", "лё")[0].cells[1].potion_names, "Зелье защиты ×1");
+assert.equal(context.compareRaidPlayers(raids, "tank", "").length, 0);

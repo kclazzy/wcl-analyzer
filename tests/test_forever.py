@@ -510,7 +510,33 @@ def test_lethal_hit_precision():
         assert any(s["ability_id"] == WAVE and s["deaths"] == 1 for s in spikes)
 
 
+def test_named_consumables():
+    from wcl_analyzer.raid import analyze_raid, fetch_raid_raw
+
+    raw = fetch_raid_raw(ForeverClient(), DEMO_URL, log=lambda *_: None)
+    pid = PID["Игрок"]
+    player = next(p for p in raw["details"]["dps"] if p["id"] == pid)
+    player["potionUse"] = 3
+    raw["combatant"] = [{"sourceID": pid, "auras": [{"ability": 17629}, {"ability": 17538},
+                                                      {"ability": 17543}]}]
+    raw["casts"] = [{"type": "cast", "sourceID": pid, "timestamp": raw["fight"]["startTime"] + t,
+                     "abilityGameID": 17543} for t in (1000, 130000)]
+    raw["casts"].append(dict(raw["casts"][0], abilityGameID=17539))
+    result = analyze_raid(raw)
+    players = {p["id"]: p for p in result["players"]}
+    row = players[pid]
+    assert "Настой всецветного сопротивления" in row["pull_chemistry"]
+    assert "Эликсир мангуста" in row["pull_chemistry"]
+    assert "Сильное зелье защиты от огня" in row["pull_chemistry"]
+    assert row["potion_names"] == "Сильное зелье защиты от огня ×2, название неизвестно ×1"
+    assert row["other_uses"] == "Сильный чародейский эликсир ×1"
+    assert players[PID["Брам"]]["pull_chemistry"] == "Нет данных"
+    player["potionUse"] = 0
+    assert next(p for p in analyze_raid(raw)["players"] if p["id"] == pid)["potions"] == 2
+
+
 if __name__ == "__main__":
+    test_named_consumables()
     test_combined_report_site()
     test_personal_count_in_top_plan()
     test_missing_buff_end()

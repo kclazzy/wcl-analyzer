@@ -733,7 +733,11 @@ def test_fight_mode():
     assert R4["kinds"] == {"b0": "raid"} and R4["titles"]["b0"] == b0["info"]["boss"] and R4["info"]["code"]
     assert b0["brief"] and b0["extras"]["plan"], "у босса — тот же полный разбор, что у одиночного лога"
     assert seen["partial4"]["parts"].keys() == {"b0"} and seen["partial4"]["pending"] == "pall"
-    names = load_workbook(io.BytesIO(job4["xlsx"])).sheetnames
+    workbook = load_workbook(io.BytesIO(job4["xlsx"]))
+    names = workbook.sheetnames
+    comparison = workbook["Игроки × боссы"]
+    assert comparison.max_row >= len(b0["players"]) + 1
+    assert "Зелья за бой" in [cell.value for row in comparison for cell in row]
     assert any(n.startswith("1." + b0["info"]["boss"][:10]) and " — " in n for n in names), names
     print("OK «Разобрать бой»: рейд сразу, ротация следом, лимит не теряет готовое, один Excel, все боссы")
 

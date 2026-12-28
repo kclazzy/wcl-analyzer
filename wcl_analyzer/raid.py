@@ -18,6 +18,7 @@ from .config import DIFFICULTY_NAMES, SITE_URL
 from .damage_schools import school_name
 
 from .logs import boss_actor_ids, merge_intervals, parse_report_url
+from .forever_saves import ELIXIRS, POTIONS, RESIST_FLASK, other_flask, resist_flask
 from .metrics import HEALTHSTONE_RE, LUST_IDS, LUST_RE, POTION_RE
 
 FLASK_RE = re.compile(r"flask|phial|фиал|настой|флакон|alchemical chaos", re.I)
@@ -435,6 +436,29 @@ def guide_info_for(quoted: set, names: dict, f: dict, online: bool = True, site:
     return out
 
 
+ELIXIR_RE = re.compile(r"эликсир|elixir", re.I)
+RESIST_NAME = "Настой всецветного сопротивления"
+
+
+def _drink_name(spell, name, forever):
+    if forever:
+        if spell == RESIST_FLASK:
+            return RESIST_NAME
+        if spell in ELIXIRS:
+            return ELIXIRS[spell]
+        flask = other_flask({"ability": spell}, name)
+        if flask:
+            return flask[0]
+    return name if ELIXIR_RE.search(name) or FLASK_RE.search(name) else None
+
+
+def _use_names(uses, missing=0):
+    labels = [f"{name} ×{n}" for name, n in uses.items()]
+    if missing:
+        labels.append(f"название неизвестно ×{missing}")
+    return ", ".join(labels)
+
+
 def analyze_raid(raw: dict, avoidable: set | None = None) -> dict:
     """avoidable — id или названия механик, урон от которых считается ошибкой (spell_meta.json: _avoidable)."""
     avoidable = {str(x).lower() for x in (avoidable or set())}
@@ -478,7 +502,10 @@ def analyze_raid(raw: dict, avoidable: set | None = None) -> dict:
     boss_actor = {aid for aid, a in actors.items() if a.get("subType") == "Boss"}
     npc_actor = {aid for aid, a in actors.items() if a.get("type") == "NPC"}
     lust = None
-    pot_cast, hs_cast = Counter(), Counter()
+    forever = raw.get("site") == "forever"
+    potion_uses = defaultdict(Counter)
+    other_uses = defaultdict(Counter)
+    hs_cast = Counter()
     for ev in raw.get("casts", []):
         if ev.get("type") != "cast":
             continue
@@ -494,8 +521,13 @@ def analyze_raid(raw: dict, avoidable: set | None = None) -> dict:
         tg = int(ev.get("targetID", -1))
         if tg in npc_actor:
             cast_tgt[src]["boss" if tg in boss_actor else "add"] += 1
-        if POTION_RE.search(name):
-            pot_cast[src] += 1
+        if src != int(ev["sourceID"]):
+            continue
+        potion = POTIONS.get(ab) if forever else None
+        if potion or POTION_RE.search(name):
+            potion_uses[src][potion or name] += 1
+        elif drink := _drink_name(ab, name, forever):
+            other_uses[src][drink] += 1
         elif HEALTHSTONE_RE.search(name):
             hs_cast[src] += 1
     # playerDetails бывает с нулём зелий у всех (новые зелья Warcraft Logs не считает) — тогда берём касты;
@@ -617,6 +649,9 @@ def analyze_raid(raw: dict, avoidable: set | None = None) -> dict:
         per = taken.get(pid, {})
         sel = sum(d for ab, (d, _) in per.items() if ab in selective_ids)
         top_sel = max(((ab, d, h) for ab, (d, h) in per.items() if ab in selective_ids), key=lambda x: x[1], default=None)
+        uses = potion_uses[pid]
+        seen = sum(uses.values())
+        count = max(p["potions"] or 0, seen)
         rows.append({
             **p, "damage": round(float(de.get("total", 0))), "dps": float(de.get("total", 0)) / dur,
             "healing": round(float(he.get("total", 0))), "hps": float(he.get("total", 0)) / dur,
@@ -624,7 +659,8 @@ def analyze_raid(raw: dict, avoidable: set | None = None) -> dict:
             "parse": ranks.get(p["name"], ranks.get(pid)),
             "deaths": sum(1 for d in deaths if d["id"] == pid),
             "first_death": _r(first_death.get(pid)),
-            "potions": max(p["potions"] or 0, pot_cast.get(pid, 0)),
+            "potions": count, "potion_names": _use_names(uses, count - seen) or "Не зафиксированы",
+            "other_uses": _use_names(other_uses[pid]),
             "healthstones": max(p["healthstones"] or 0, hs_cast.get(pid, 0)),
             "interrupts": kicks.get(pid, 0), "dispels": disp.get(pid, 0),
             "taken": round(sum(d for d, _ in per.values())), "selective": round(sel),
@@ -1039,7 +1075,7 @@ def _raid_extras(raw, players, rows, deaths, casts_by, cast_tgt, last_hits, take
     out: dict = {"site": site}
 
     # 1. Расходники на пулле (ауры из CombatantInfo)
-    from .forever_saves import RESIST_FLASK_ITEM, other_flask, resist_flask
+    from .forever_saves import RESIST_FLASK_ITEM
     from .wowhead import forever_item_url, mechanic_url
     from .raid_tank import _school
 
@@ -1049,25 +1085,37 @@ def _raid_extras(raw, players, rows, deaths, casts_by, cast_tgt, last_hits, take
         pid = int(ev.get("sourceID", -1))
         if pid not in players:
             continue
-        if forever and not isinstance(ev.get("auras"), list):
+        if not isinstance(ev.get("auras"), list):
             continue
         auras = ev.get("auras") or []
         names = [a.get("name") or nm(a.get("ability", a.get("abilityGameID"))) for a in auras]
         resist = False
         has_flask = False
+        chemistry = []
         for aura, name in zip(auras, names):
             if forever and resist_flask(aura, name):
                 resist = True
+                chemistry.append(RESIST_NAME)
                 continue
             other = other_flask(aura, name) if forever else None
             if other or FLASK_RE.search(name):
                 has_flask = True
+                chemistry.append(other[0] if other else name)
                 if forever:
                     other_flasks[other or (name, None)].add(players[pid]["name"])
-        cons[pid] = {"flask": resist or has_flask,
+                continue
+            aid = aura.get("ability", aura.get("abilityGameID"))
+            sid = int(aid) if str(aid).isdecimal() else None
+            effect = (ELIXIRS.get(sid) or POTIONS.get(sid)) if forever else None
+            if effect or POTION_RE.search(name) or ELIXIR_RE.search(name):
+                chemistry.append(effect or name)
+        cons[pid] = {"flask": resist or has_flask, "chemistry": list(dict.fromkeys(chemistry)),
                      "resist_flask": resist,
                      "food": any(FOOD_RE.search(n or "") for n in names),
                      "rune": any(RUNE_RE.search(n or "") for n in names)}
+    for row in rows:
+        status = cons.get(row["id"])
+        row["pull_chemistry"] = (", ".join(status["chemistry"]) or "Не обнаружена") if status else "Нет данных"
     if cons:
         no_flask = [players[p]["name"] for p, c in cons.items() if not c["flask"]]
         no_food = [players[p]["name"] for p, c in cons.items() if not c["food"]]

@@ -448,6 +448,11 @@ def _run_fight(job: dict, params: dict, creds, log) -> None:
 
         def write_all(_data, path):
             wb = _new_wb()
+            if allb:
+                from .excel_raid import write_player_comparison
+                raids = [parts[k] for k in order if k in parts and kinds.get(k) == "raid"]
+                if raids:
+                    write_player_comparison(wb, raids)
             for _name, writer, data, key in writers:
                 before = set(wb.sheetnames)
                 writer(data, None, wb=wb)

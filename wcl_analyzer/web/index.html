@@ -158,6 +158,15 @@ tr.noise td{color:var(--muted)}
 
 /* Таблицы */
 .tw{overflow-x:auto}
+.raid-compare summary{cursor:pointer;font-size:19px;font-weight:700}
+.raid-compare .tpgrid{align-items:end;grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr));margin:16px 0}
+.raid-compare input{box-sizing:border-box;width:100%;padding:11px 10px;border:1px solid var(--line);border-radius:var(--r-sm);font-size:16px}
+.raid-compare th,.raid-compare td{min-width:125px;vertical-align:top}
+.raid-compare .chem{min-width:205px;white-space:normal}
+.raid-compare tr>:first-child{position:sticky;left:0;background:var(--panel);z-index:1}
+.raid-compare .tw{max-height:55vh}
+.raid-compare thead th{position:sticky;top:0;background:var(--panel);z-index:2}
+.raid-compare thead th:first-child{z-index:3}
 table{border-collapse:collapse;width:100%;font-size:15.5px}
 th{text-align:left;font-weight:600;color:var(--muted);font-size:14.5px;padding:8px 10px;border-bottom:2px solid var(--line);white-space:nowrap}
 td{padding:8px 10px;border-bottom:1px solid var(--soft);vertical-align:top}
@@ -806,7 +815,7 @@ async function inspect(fight){
     const nOf = {}, pullN = inspected.fights.map(f => { const k = f.name + "|" + f.difficulty; nOf[k] = (nOf[k] || 0) + 1; return nOf[k]; });
     const pctTxt = p => p == null ? "" : ` на ${String(Math.round((p > 100 ? p / 100 : p) * 10) / 10).replace(".", ",")}%`;
     fs.innerHTML = inspected.fights.map((f, i) => `<option value="${f.id}" ${f.id==inspected.fight?"selected":""}>${esc(f.name)}, ${esc(f.difficulty)} — пулл ${pullN[i]}: ${f.kill?"килл":"вайп" + pctTxt(f.percent)}, ${mmss(f.duration)}</option>`).join("")
-      + `<option value="all">Все боссы отчёта (${new Set(inspected.fights.map(f => f.name + "|" + f.difficulty)).size})</option>`;
+      + `<option value="all">Все боссы отчёта (${new Set(inspected.fights.map(f => f.name + "|" + f.difficulty)).size}) — сравнить игроков</option>`;
     const ps = $("#player");
     const dps = inspected.players;
     ps.innerHTML = dps.map(p => `<option value="${p.id}" ${inspected.source!=null && p.id==inspected.source?"selected":""}>${esc(p.name)} — ${esc(who(p.cls, p.spec))}, ${esc(p.role)}${p.rank!=null?` · проц. ${Math.floor(p.rank)}%`:""}${p.ilvl!=null?` · с учётом экип. ${Math.floor(p.ilvl)}%`:""}</option>`).join("") + `<option value="all" ${inspected.source==null?"selected":""}>Все игроки (DPS)</option>`;
@@ -1306,17 +1315,80 @@ function renderFight(R){
   if (!order.includes(FIGHT_STATE.tab)) FIGHT_STATE.tab = order[0];
   host.hidden = false;
   const saveButton = !R._live && allBossSaves(R);
-  host.innerHTML = `${saveButton ? '<div class="box"><button type="button" class="btn you" data-all-saves>Скачать сейвы всех боссов (MRT)</button></div>' : ""}
+  host.innerHTML = `${raidComparisonPanel(R)}${saveButton ? '<div class="box"><button type="button" class="btn you" data-all-saves>Скачать сейвы всех боссов (MRT)</button></div>' : ""}
     <div class="ftabs" role="tablist" aria-label="Части разбора">${order.map(k => {
       const st = R.parts[k] ? "" : (R.errors || {})[k] ? " — не досчитано" : R.pending === k ? " — считается…" : (R.queued || []).includes(k) ? " — в очереди" : "";
       return `<button type="button" role="tab" data-ft="${k}" aria-selected="${k === FIGHT_STATE.tab}">${esc(fightLabel(R, k) + st)}</button>`;
     }).join("")}</div><div id="fightPane"></div>`;
   host.querySelectorAll("[data-ft]").forEach(b => b.onclick = () => { FIGHT_STATE.tab = b.dataset.ft; showFightTab(true); });
+  const panel = host.querySelector(".raid-compare");
+  if (panel) bindRaidComparison(panel, R);
   bindAllBossSaves(host.querySelector("[data-all-saves]"), R);
   showFightTab(false);
   if (same) window.scrollTo(0, y);
   else host.scrollIntoView({behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth"});
 }
+function compareRaidPlayers(raids, role, query){
+  const players = new Map(), search = query.trim().toLowerCase();
+  raids.forEach((raid, index) => {
+    for (const p of raid.players) {
+      if (!p.name.toLowerCase().includes(search)) continue;
+      if (!players.has(p.id)) players.set(p.id, {id:p.id, name:p.name, cells:Array(raids.length).fill(undefined)});
+      players.get(p.id).cells[index] = p;
+    }
+  });
+  return [...players.values()].filter(row => !role || row.cells.some(p => p?.role === role))
+    .sort((a,b) => a.name.localeCompare(b.name, "ru") || a.id - b.id);
+}
+
+function raidComparisonPanel(R){
+  if (!R.all_bosses || R.variant === "progress_all" || R._live) return "";
+  const raids = R.order.filter(k => R.kinds?.[k] === "raid" && R.parts[k]?.players?.length);
+  if (!raids.length) return "";
+  return `<details class="box raid-compare" open>
+    <summary>Игроки × боссы</summary>
+    <div class="tpgrid">
+      <label>Показатель<select data-metric>
+        <option value="chemistry">Химия</option><option value="dps">DPS</option><option value="hps">HPS</option>
+        <option value="taken">Полученный урон</option><option value="deaths">Смерти</option>
+        <option value="active">Активность</option><option value="interrupts">Прерывания</option>
+      </select></label>
+      <label>Роль<select data-role><option value="">Все роли</option><option value="tank">Танки</option>
+        <option value="healer">Лекари</option><option value="dps">DPS</option></select></label>
+      <label>Игрок<input type="search" data-search placeholder="Имя или часть имени"></label>
+      <a class="btn alt" href="#excel-${esc(R._hid)}" download>Скачать Excel</a>
+    </div>
+    <p class="hint">По каждому боссу и сложности взят последний килл или лучшая попытка. Прочерк означает отсутствие игрока в бою. Эффекты на пулле показаны отдельно от применений зелий.</p>
+    <div data-grid></div>
+  </details>`;
+}
+
+function bindRaidComparison(panel, R){
+  const keys = R.order.filter(k => R.kinds?.[k] === "raid");
+  const raids = keys.map(k => R.parts[k]).filter(r => r?.players?.length);
+  const metric = panel.querySelector("[data-metric]"), role = panel.querySelector("[data-role]");
+  const search = panel.querySelector("[data-search]"), grid = panel.querySelector("[data-grid]");
+  const headers = raids.map(r => [r.info.boss, r.info.difficulty].filter(Boolean).join(" · "));
+  const cell = p => {
+    if (!p) return "—";
+    const value = p[metric.value];
+    if (metric.value === "active") return value == null ? "Нет данных" : pct(value);
+    if (metric.value !== "chemistry") return value == null ? "Нет данных" : num(value);
+    const potions = p.potion_names || (p.potions ? "Название неизвестно ×" + p.potions : "Нет данных");
+    return `<div class="chem"><b>На пулле</b> ${esc(p.pull_chemistry || "Нет данных")}<br><b>Зелья</b> ${esc(potions)}${p.other_uses ? "<br><b>Другое</b> " + esc(p.other_uses) : ""}</div>`;
+  };
+  function draw(){
+    const rows = compareRaidPlayers(raids, role.value, search.value);
+    grid.innerHTML = `<p class="hint">Игроков: ${rows.length} · Боев с данными: ${raids.length} из ${keys.length}</p>` +
+      table(["Игрок", ...headers], rows.map(row => {
+        const roles = [...new Set(row.cells.filter(Boolean).map(p => p.role_ru))];
+        return [`<b>${esc(row.name)}</b><div class="hint">${esc(roles.join(" / "))} · #${esc(row.id)}</div>`, ...row.cells.map(cell)];
+      }), {empty:"Нет игроков по выбранному фильтру."});
+  }
+  metric.onchange = role.onchange = search.oninput = draw;
+  draw();
+}
+
 function showFightTab(userClick){
   const R = FIGHT_STATE.R, k = FIGHT_STATE.tab, host = $("#result"), pane = $("#fightPane");
   host.querySelectorAll("[data-ft]").forEach(b => b.setAttribute("aria-selected", b.dataset.ft === k));
@@ -2459,15 +2531,15 @@ function renderRaid(R){
   lazy["r-pl"] = () => {
   $("#p-r-pl").innerHTML = box("Все игроки", `Активное время — доля времени, пока игрок жив. Красным — ниже ${pct(th.active,0)}, смерти и урон от выборочных механик от ${ratio(th.select)} среднего.` +
       (canCompare ? " Кнопка «Сравнить с топом» разбирает игрока против топа его спека (размер — в списке «Ротацию сравнить с»)." : ""),
-    table(["Игрок","Уровень предметов","DPS","HPS","Процентиль","Активное время","Смерти","Зелья / камни","Прерыв. / диспелы","Выборочные механики", ...(canCompare?[""]:[])],
+    table(["Игрок","Уровень предметов","DPS","HPS","Процентиль","Активное время","Смерти","Зелья / камни","Химия на пулле","Зелья за бой","Прерыв. / диспелы","Выборочные механики", ...(canCompare?[""]:[])],
       P.map(p=>[`<span style="white-space:nowrap"><i class="role ${p.role}"></i>${esc(p.name)}</span><div style="font-size:13.5px;color:var(--muted);white-space:nowrap">${esc(who(p.cls, p.spec))}</div>`, num(p.ilvl,1), num(p.dps), p.role==="healer"?num(p.hps):"—",
         p.parse==null?"—":num(p.parse)+"%",
         `<span class="${p.active!=null&&p.role!=="tank"&&p.active<th.active?"worse":""}">${pct(p.active,0)}</span>`,
         p.deaths?`<span class="worse">${p.deaths} (${mmss(p.first_death)})</span>`:"0",
-        `${num(p.potions)} / ${num(p.healthstones)}`, `${num(p.interrupts)} / ${num(p.dispels)}`,
+        `${num(p.potions)} / ${num(p.healthstones)}`, esc(p.pull_chemistry || "Нет данных"), esc(p.potion_names || "Нет данных") + (p.other_uses ? "<br>Другое: " + esc(p.other_uses) : ""), `${num(p.interrupts)} / ${num(p.dispels)}`,
         p.selective_ratio==null?"—":`<span class="${p.selective_ratio>=th.select?"worse":""}">${ratio(p.selective_ratio)}</span>`,
         ...(canCompare?[`<button class="mini" data-actor="${p.id}" type="button">Сравнить с топом</button>`]:[])]),
-      {num:[1,2,3,4,5,6,7,8,9]}));
+      {num:[1,2,3,4,5,6,7,10,11]}));
   $("#p-r-pl").querySelectorAll("button[data-actor]").forEach(b => b.onclick = () => {
     window.scrollTo({top:0, behavior:"smooth"});
     const ref = $("#ref").value;   // «Без ротации» и «все боссы» здесь не подходят — сравниваем с топ-3

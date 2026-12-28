@@ -119,3 +119,6 @@ const selector = context.deathPanel([{n:1, player:"А", time:"0:20", review:{}},
                                      {n:2, player:"А", time:"0:26", review:{}}]);
 assert.match(selector,/0:20/);
 assert.match(selector,/0:26/);
+assert.equal(context.damageChange(0,20),"—");
+assert.equal(context.damageChange(200,150),"−25%");
+assert.equal(context.damageChange(100,130),"+30%");

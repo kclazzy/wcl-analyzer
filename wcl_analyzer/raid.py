@@ -545,6 +545,7 @@ def analyze_raid(raw: dict, avoidable: set | None = None) -> dict:
     taken: dict[int, dict[int, list]] = defaultdict(lambda: defaultdict(lambda: [0.0, 0]))
     hits_by_ab: dict[int, list[float]] = defaultdict(list)
     hit_players: dict[int, list[tuple[float, int]]] = defaultdict(list)
+    received = Counter()
     death_hits = defaultdict(list)
     last_hits: dict[int, list[tuple[float, int, float]]] = defaultdict(list)
     for ev in raw.get("taken", []):
@@ -557,6 +558,7 @@ def analyze_raid(raw: dict, avoidable: set | None = None) -> dict:
         if a <= 0:
             continue
         ab, t = int(ev.get("abilityGameID", 0)), rel(ev)
+        received[tgt] += float(ev.get("amount") or 0)
         taken[tgt][ab][0] += a
         taken[tgt][ab][1] += 1
         hits_by_ab[ab].append(t)
@@ -800,7 +802,12 @@ def analyze_raid(raw: dict, avoidable: set | None = None) -> dict:
     comp = Counter(x["role"] for x in rows)
     selected_n = next((p["n"] for p in pulls if p["selected"]), None)
     real_deaths = [d for d in deaths if not d["wipe_tail"]]
+    damage = sum(received.values())
+    incoming = sum(p["taken"] for p in rows)
     summary = {
+        "incoming": {"total": incoming, "damage": round(damage), "absorbed": incoming - round(damage),
+                     "tanks": round(sum(received[pid] for pid in tanks)), "dtps": round(damage / dur, 2),
+                     "per_player": round(damage / dur / len(rows), 2)},
         "raid_dps": sum(x["dps"] for x in rows), "raid_hps": sum(x["hps"] for x in rows),
         "median_active": med_active, "deaths": len(deaths), "deaths_before_tail": len(real_deaths),
         "first_death": real_deaths[0] if real_deaths else (deaths[0] if deaths else None),

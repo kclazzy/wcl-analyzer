@@ -52,6 +52,16 @@ def write_player_comparison(wb, raids):
                            "Получено урона", "Смерти", "Зелий", "Химия на пулле", "Зелья за бой", "Другие применения", *review], rows)
     s.ws.auto_filter.ref = f"A{first - 1}:{get_column_letter(14 + len(review))}{last}"
     s.ws.freeze_panes = f"B{first}"
+    totals = Sheet(wb, "Урон рейда", raids[0]["info"]["demo"],
+                   {"A": 30, "B": 20, **{c: 18 for c in "CDEFGHIJK"}})
+    totals.title("Полученный урон всего рейда", "Урон и темп без поглощения. В последнем столбце учтено поглощение.")
+    data = []
+    for raid in raids:
+        info, a = raid["info"], raid["summary"]["incoming"]
+        data.append([info["boss"], info["difficulty"], "Килл" if info["kill"] else "Вайп", info["duration"],
+                     info["size"], a["damage"], a["dtps"], a["per_player"], a["tanks"], a["absorbed"], a["total"]])
+    totals.table(["Босс", "Сложность", "Итог", "Время", "Игроков", "Урон", "Урон/с", "На игрока/с",
+                  "Из них танкам", "Поглощено", "С поглощением"], data)
 
 
 def write_raid_workbook(R: dict, path: str | Path, wb=None) -> Path:

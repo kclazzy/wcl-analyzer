@@ -531,6 +531,9 @@ def test_named_consumables():
                          abilityGameID=spell, amount=amount) for spell, amount in [(WAVE, 300), (SHARDS, 100)]]
     result = analyze_raid(raw)
     players = {p["id"]: p for p in result["players"]}
+    totals = result["summary"]["incoming"]
+    assert totals["damage"] == 400 and totals["tanks"] == 0
+    assert totals["per_player"] == round(400 / result["info"]["duration_s"] / len(players), 2)
     assert "Сильное зелье защиты от огня · Огонь 75%" in players[pid]["protection"]
     assert "Настой всецветного сопротивления · Магия без Света 100%" in players[pid]["protection"]
     row = players[pid]
@@ -587,6 +590,8 @@ def test_death_review():
 
     def reviews():
         raid = run_raid(c, DEMO_URL, log=lambda *_: None, talent_data=[], compare_top=False)
+        incoming = raid["summary"]["incoming"]
+        assert (incoming["damage"], incoming["absorbed"], incoming["total"]) == (400, 100, 500)
         return [d["review"] for d in raid["deaths"]]
 
     first, second = reviews()

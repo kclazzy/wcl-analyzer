@@ -1380,11 +1380,32 @@ function weekComparison(current, raids){
   return best;
 }
 
+function damageChange(before,after){
+  if (!(before>0)) return "—";
+  const delta = Math.round((after-before)/before*1000)/10;
+  return (delta>0?"+":delta<0?"−":"")+String(Math.abs(delta)).replace(".",",")+"%";
+}
+
+function incomingPanel(raids,weekly=false){
+  const valid = raids.filter(r=>r.summary?.incoming);
+  if (!valid.length || (weekly && valid.length!==2)) return "";
+  const rows = valid.map(r=>{
+    const i = r.info, a = r.summary.incoming;
+    const label = weekly ? new Date(i.started).toLocaleDateString("ru-RU") : i.boss;
+    return [esc(label)+'<div class="hint">'+esc(i.difficulty)+" · "+(i.kill?"килл":"вайп")+"</div>",
+      esc(i.duration),num(i.size),num(a.damage),num(a.dtps,1),num(a.per_player,2),num(a.tanks),num(a.absorbed),num(a.total)];
+  });
+  const a = valid[0].summary.incoming, b = valid[1]?.summary.incoming;
+  const delta = weekly ? "Изменение урона в секунду на игрока "+damageChange(a.per_player,b.per_player)+". " : "";
+  return box("Полученный урон всего рейда",delta+"Урон и темп указаны без поглощения. Последний столбец включает поглощение и соответствует сумме по игрокам. Фильтры игроков не влияют на весь рейд.",
+    table([weekly?"Дата":"Босс","Время","Состав","Урон","Урон/с","На игрока/с","Из них танкам, всего","Поглощено","С поглощением"],rows,{num:[2,3,4,5,6,7,8]}));
+}
+
 function weekPanel(current,match){
   if (!match) return "В истории нет подходящего боя. Разберите отчёт за 4–10 дней до этого с той же сложностью и исходом. Для сравнения нужны данные сервера персонажа.";
   const {raid,rows} = match;
   const date = r => new Date(r.info.started).toLocaleDateString("ru-RU");
-  return box(date(raid)+" → "+date(current)+" · "+raid.info.code,
+  return incomingPanel([raid,current],true)+box(date(raid)+" → "+date(current)+" · "+raid.info.code,
     "Совпадают персонаж, сервер, класс и роль. Смерти без конца вайпа. Повтором считается та же механика без защиты в обоих боях.",
     table(["Игрок","Защита раньше → сейчас","Смерти","Повторные пропуски"],rows.map(({before,after})=>{
       const a = scoreOf(raid,before), b = scoreOf(current,after);
@@ -1453,6 +1474,7 @@ function raidComparisonPanel(R){
   if (!raids.length) return "";
   return `<details class="box raid-compare" open>
     <summary>Игроки × боссы</summary>
+    ${incomingPanel(raids.map(k=>R.parts[k]))}
     <div class="tpgrid">
       <label>Показатель<select data-metric>
         ${raids.some(k=>R.parts[k].info.site==="forever") ? '<option value="survival">Выживаемость</option><option value="protection">Химия по школам</option>' : ""}

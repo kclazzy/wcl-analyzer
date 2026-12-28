@@ -343,6 +343,15 @@ def _damage(wb, R, demo):
     if cds:
         s.ws.conditional_formatting.add(f"H{f2}:H{l2}", CellIsRule(operator="equal", formula=['"вне пиков"'], fill=RED))
     s.row = max(s.row, end_row)
+    bubbles = [c for c in cds if "next_mechanic" in c]
+    if bubbles:
+        s.section("Божественный щит — следующая механика босса")
+        rows = []
+        for c in bubbles:
+            m = c["next_mechanic"] or {}
+            rows.append([c["player"], c["time"], m.get("ability", "Не определена"), m.get("time"),
+                         m.get("delay"), m.get("evidence")])
+        s.table(["Игрок", "Бабл", "Способность", "Время", "Через, с", "По журналу"], rows)
 
 
 # ------------------------------------------------------------------ Рейд

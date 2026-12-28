@@ -111,3 +111,37 @@ def spike_coverage(spikes, schools, spans, players, casts_by_save, known):
         # active_saves уже убрал повторы ударов для каждой пары (игрок, сейв).
         spike["covered_players"] = sorted({c["pid"] for c in covered})
         spike["covered_ids"] = sorted(c["id"] for c in covered)
+
+
+def _bubble_evidence(event, pid):
+    if event.get("targetID") == pid:
+        if str(event.get("missType") or event.get("hitType")).upper() == "IMMUNE":
+            return 0, "Иммунитет"
+        if event["type"] == "damage":
+            return 1, "Удар по игроку"
+        return 2, "Каст в игрока"
+    return (3, "Каст босса") if event["type"] == "cast" else (4, "Удар по рейду")
+
+
+def bubble_mechanics(raw, casts, spans, deaths, rel, nm):
+    """Связь по времени не доказывает, что игрок намеревался закрыть именно этот удар."""
+    from .logs import boss_actor_ids
+
+    bubbles = [c for c in casts if c["id"] == 1020]
+    if not bubbles:
+        return
+    bosses = set(boss_actor_ids(raw["report"], raw["fight"]))
+    events = [(rel(e), e) for stream in ("taken", "boss_casts") for e in raw.get(stream, [])
+              if e.get("sourceID") in bosses and e.get("type") in ("cast", "damage", "miss")
+              and int(e.get("abilityGameID") or 0) > 1]
+    for cast in bubbles:
+        pid, start = cast["pid"], cast["t"]
+        end = next((b for sid, a, b, _ in spans.get(pid, []) if sid == 1020 and 0 <= a - start <= 2),
+                   start + BUFF_DURATIONS[1020])
+        end = min([end] + [d["t"] for d in deaths if d["id"] == pid and d["t"] >= start])
+        matches = [(_bubble_evidence(e, pid), t, int(e["abilityGameID"])) for t, e in events if start < t < end]
+        cast["next_mechanic"] = None
+        if matches:
+            (_, evidence), t, sid = min(matches)
+            cast["next_mechanic"] = dict(ability=nm(sid), id=sid, time=_fmt_t(t),
+                                          delay=round(t - start, 3), evidence=evidence)

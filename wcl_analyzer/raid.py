@@ -1211,11 +1211,12 @@ def _raid_extras(raw, players, rows, deaths, casts_by, cast_tgt, last_hits, take
                              else _raid_casts(raw, players, casts_by, nm))
     lo, hi = HEAL_CD_LEAD
     if forever:
-        from .forever_damage import active_saves, buff_spans, damage_spikes, spike_coverage
+        from .forever_damage import active_saves, bubble_mechanics, buff_spans, damage_spikes, spike_coverage
         cutoff = dur + 0.001 if kill else max(5, dur - WIPE_TAIL_S)
         spikes = damage_spikes(last_hits, tanks, n_nt, cutoff, schools, nm, deaths)
         buff_events = raw.get("personal_buffs")
         spans = buff_spans(buff_events, rel, dur)
+        bubble_mechanics(raw, raid_cds, spans, deaths, rel, nm)
         casts_by_save = defaultdict(list)
         for c in raid_cds:
             casts_by_save[c["pid"], c["id"]].append(c)

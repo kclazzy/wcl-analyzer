@@ -248,6 +248,9 @@ def test_personal_timing_and_buffs():
     assert by_spell[WAVE]["covered_ids"] == []
     assert by_spell[SHARDS]["peak_t"] == 106 and by_spell[SHARDS]["targets"] == [paladin]
     assert by_spell[SHARDS]["covered_ids"] == [1020]
+    bubble = next(c for c in result["raid_cds"] if c["id"] == 1020)
+    assert bubble["next_mechanic"]["ability"] == "Осколки льда"
+    assert bubble["next_mechanic"]["delay"] == 2
     for row in result["plan"]:
         impact = 100 if "Ледяная волна" in row["mechanic"] else 106
         assert row["t"] < impact
@@ -613,7 +616,35 @@ def test_death_review():
     assert reviews()[0]["ready"]
 
 
+def test_bubble():
+    client = ForeverClient()
+    client._no_batch = True
+    f = client.fights[-1]
+    pid = PID["Брам"]
+    g = client._gen(f["id"])
+
+    def event(t, typ, sid, src=BOSS, target=pid, **kw):
+        return dict(timestamp=f["startTime"] + t * 1000, type=typ, abilityGameID=sid,
+                    sourceID=src, targetID=target, **kw)
+
+    def mechanic():
+        result = run_raid(client, DEMO_URL, log=lambda *_: None, talent_data=[], compare_top=False)
+        return result["extras"]["raid_cds"][0]["next_mechanic"]
+
+    g["casts"] = [event(10, "cast", 642, pid)]
+    g["personal_buffs"] = [event(10, "applybuff", 642, pid), event(15, "removebuff", 642, pid)]
+    g["boss_casts"] = [event(11, "cast", WAVE, target=-1)]
+    g["taken"] = [event(9, "damage", WAVE, amount=50), event(10.5, "damage", 1, amount=1),
+                  event(13, "damage", SHARDS, amount=0, missType="IMMUNE")]
+    assert mechanic()["evidence"] == "Иммунитет" and mechanic()["delay"] == 3
+    g["taken"] = [event(16, "damage", SHARDS, amount=30)]
+    assert mechanic()["ability"] == "Ледяная волна" and mechanic()["evidence"] == "Каст босса"
+    g["boss_casts"] = []
+    assert mechanic() is None
+
+
 if __name__ == "__main__":
+    test_bubble()
     test_death_review()
     test_available_saves()
     test_named_consumables()

@@ -692,7 +692,7 @@ function metaOf(it){
   const I = (it.result && it.result.info) || {};
   return {id: it.id, created: it.created, title: it.title, mode: it.mode, hasBlob: !!it.blob,
           size: (it.rz ? it.rz.size : 0) + (it.blob ? it.blob.size || 0 : 0) + (it.blobAlt ? it.blobAlt.size || 0 : 0),
-          info: {demo: !!I.demo, name: I.name, boss: I.boss, difficulty: I.difficulty, spec: I.spec},
+          info: {started: I.started, demo: !!I.demo, name: I.name, boss: I.boss, difficulty: I.difficulty, spec: I.spec},
           key: fightKey(it.result)};
 }
 /* «Отчёт#бой» разбора одного боя — чтобы найти уже разобранный пулл в истории */
@@ -1328,6 +1328,112 @@ function renderFight(R){
   if (same) window.scrollTo(0, y);
   else host.scrollIntoView({behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth"});
 }
+function wipeSummary(pulls){
+  const wipes = pulls.filter(p => !p.kill), known = wipes.filter(p => p.deaths_known);
+  const causes = new Map();
+  for (const p of known) {
+    if (!p.deaths_before_tail || !p.first_death) continue;
+    const {ability,player} = p.first_death;
+    if (!causes.has(ability)) causes.set(ability, {ability,players:[]});
+    causes.get(ability).players.push(player);
+  }
+  return {total:wipes.length, known:known.length,
+    groups:[...causes.values()].sort((a,b)=>b.players.length-a.players.length)};
+}
+
+function scoreOf(raid,p){ return raid.extras?.survival?.[p.id]; }
+function coverage(s){
+  if (!Number.isInteger(s?.covered) || !Number.isInteger(s.eligible) ||
+      s.eligible <= 0 || s.covered < 0 || s.covered > s.eligible) return null;
+  return Math.round(100*s.covered/s.eligible);
+}
+function scoreText(s){ return coverage(s) != null ? coverage(s)+"% ("+s.covered+"/"+s.eligible+")" : "—"; }
+
+function uniquePlayers(players){
+  const map = new Map();
+  for (const p of players) {
+    if (!p.server || !p.name) continue;
+    const key = JSON.stringify([p.server,p.name,p.cls,p.role]);
+    map.set(key, map.has(key) ? null : p);
+  }
+  return map;
+}
+
+function weekComparison(current, raids){
+  const now = current.info, players = uniquePlayers(current.players);
+  let best = null;
+  for (const raid of raids) {
+    const old = raid.info;
+    if (!now.encounter || !old?.started || old.code === now.code || old.site !== now.site ||
+        old.encounter !== now.encounter || old.difficulty !== now.difficulty ||
+        old.kill !== now.kill || old.top_progress || old.demo !== now.demo) continue;
+    const distance = Math.abs((now.started-old.started)/86400000-7);
+    if (!(distance <= 3)) continue;
+    const rows = [];
+    for (const [key,before] of uniquePlayers(raid.players)) {
+      const after = players.get(key);
+      if (before && after) rows.push({before,after});
+    }
+    if (rows.length && (!best || rows.length > best.rows.length ||
+        (rows.length === best.rows.length && distance < best.distance))) best = {raid, rows, distance};
+  }
+  return best;
+}
+
+function weekPanel(current,match){
+  if (!match) return "В истории нет подходящего боя. Разберите отчёт за 4–10 дней до этого с той же сложностью и исходом. Для сравнения нужны данные сервера персонажа.";
+  const {raid,rows} = match;
+  const date = r => new Date(r.info.started).toLocaleDateString("ru-RU");
+  return box(date(raid)+" → "+date(current)+" · "+raid.info.code,
+    "Совпадают персонаж, сервер, класс и роль. Смерти без конца вайпа. Повтором считается та же механика без защиты в обоих боях.",
+    table(["Игрок","Защита раньше → сейчас","Смерти","Повторные пропуски"],rows.map(({before,after})=>{
+      const a = scoreOf(raid,before), b = scoreOf(current,after);
+      const repeated = [...new Set(b?.missed.filter(m=>a?.missed.includes(m)))];
+      const change = a && b ? coverage(b)-coverage(a) : 0;
+      const delta = change ? ' <b class="'+(change>0?"better":"worse")+'">'+(change>0?"+":"")+change+" п.п.</b>" : "";
+      return [esc(after.name),scoreText(a)+" → "+scoreText(b)+delta,
+        esc(before.early_deaths ?? "—")+" → "+esc(after.early_deaths ?? "—"),esc(repeated.join(", ") || "—")];
+    })));
+}
+
+async function compareHistory(raid,out){
+  out.textContent = "Ищу в локальной истории…";
+  try {
+    let best = null;
+    for (const item of await hist.list()) {
+      if (!out.isConnected) return;
+      if (item.id === raid._hid || !["raid","fight"].includes(item.mode)) continue;
+      if (item.info?.started && Math.abs(raid.info.started-item.info.started-7*86400000)>3*86400000) continue;
+      const r = (await hist.get(item.id))?.result;
+      if (!r || r.variant === "progress_all") continue;
+      const parts = r.mode === "raid" ? [r] : Object.entries(r.parts || {})
+        .filter(([k,v]) => (r.kinds?.[k] || k)==="raid" && v?.players).map(([,v])=>v);
+      best = weekComparison(raid,best ? [best.raid,...parts] : parts);
+    }
+    out.innerHTML = weekPanel(raid,best);
+  } catch(e){ out.textContent = "Не удалось сравнить историю. "+e.message; }
+}
+
+function reviewForever(R){
+  if (R.info.site !== "forever" || !R.extras?.survival) return "";
+  const wipes = wipeSummary(R.pulls);
+  const ranked = [...R.players].sort((a,b)=>
+    (coverage(scoreOf(R,b)) ?? -1)-(coverage(scoreOf(R,a)) ?? -1) || a.early_deaths-b.early_deaths);
+  const first = wipes.groups.reduce((n,g)=>n+g.players.length,0);
+  return '<details class="box raid-compare"><summary>Выживаемость · Химия · Вайпы · Прошлая неделя</summary>'+
+    (wipes.total ? box("Разбор вайпов · "+wipes.total,
+      "Есть данные о смертях для "+wipes.known+" попыток. Ранних первых смертей — "+first+". Последний удар сам по себе не доказывает причину вайпа.",
+      table(["Последний удар","Вайпы","Кто погиб первым"],wipes.groups.map(g=>[
+        esc(g.ability),g.players.length,esc(g.players.join(", "))]),{empty:"Ранних смертей в доступных данных нет."})) : "")+
+    '<button class="btn alt" type="button" data-week>Сравнить с прошлой неделей</button><div data-week-result></div>'+
+    box("Рейтинг выживаемости","Доля опасных пиков под личным сейвом среди попаданий с подходящим сейвом по расчётному откату. При равной доле выше игрок с меньшим числом смертей до конца вайпа. Танки и игроки без данных о доступных сейвах остаются без оценки.",
+    table(["Игрок","Защита","Смерти","Без защиты","Химия и доля урона"],ranked.map(p=>{
+      const s = scoreOf(R,p);
+      return [esc(p.name),scoreText(s),esc(p.early_deaths),esc(s?.missed.join(", ") || "—"),
+        '<div class="chem">'+esc(p.protection || "—")+"</div>"];
+    })))+'<p class="hint">Доля школы рассчитана по входящему урону за весь бой с учётом поглощения. Она не показывает эффективность конкретного зелья. Прочерк означает отсутствие оценки или подтверждённого эффекта.</p></details>';
+}
+
 function compareRaidPlayers(raids, role, query){
   const players = new Map(), search = query.trim().toLowerCase();
   raids.forEach((raid, index) => {
@@ -1349,7 +1455,8 @@ function raidComparisonPanel(R){
     <summary>Игроки × боссы</summary>
     <div class="tpgrid">
       <label>Показатель<select data-metric>
-        <option value="chemistry">Химия</option><option value="dps">DPS</option><option value="hps">HPS</option>
+        ${raids.some(k=>R.parts[k].info.site==="forever") ? '<option value="survival">Выживаемость</option><option value="protection">Химия по школам</option>' : ""}
+        <option value="chemistry" selected>Химия</option><option value="dps">DPS</option><option value="hps">HPS</option>
         <option value="taken">Полученный урон</option><option value="deaths">Смерти</option>
         <option value="active">Активность</option><option value="interrupts">Прерывания</option>
       </select></label>
@@ -1358,7 +1465,7 @@ function raidComparisonPanel(R){
       <label>Игрок<input type="search" data-search placeholder="Имя или часть имени"></label>
       <a class="btn alt" href="#excel-${esc(R._hid)}" download>Скачать Excel</a>
     </div>
-    <p class="hint">По каждому боссу и сложности взят последний килл или лучшая попытка. Прочерк означает отсутствие игрока в бою. Эффекты на пулле показаны отдельно от применений зелий.</p>
+    <p class="hint">По каждому боссу и сложности взят последний килл или лучшая попытка. Прочерк означает отсутствие игрока в бою. Эффекты на пулле показаны отдельно от применений зелий. Для выживаемости показана доля защищённых пиков из доступных. Подробности и сравнение недель доступны в разборе каждого босса.</p>
     <div data-grid></div>
   </details>`;
 }
@@ -1369,8 +1476,10 @@ function bindRaidComparison(panel, R){
   const metric = panel.querySelector("[data-metric]"), role = panel.querySelector("[data-role]");
   const search = panel.querySelector("[data-search]"), grid = panel.querySelector("[data-grid]");
   const headers = raids.map(r => [r.info.boss, r.info.difficulty].filter(Boolean).join(" · "));
-  const cell = p => {
+  const cell = (p,index) => {
     if (!p) return "—";
+    if (metric.value === "survival") return scoreText(scoreOf(raids[index],p));
+    if (metric.value === "protection") return '<div class="chem">'+esc(p.protection || "—")+'</div>';
     const value = p[metric.value];
     if (metric.value === "active") return value == null ? "Нет данных" : pct(value);
     if (metric.value !== "chemistry") return value == null ? "Нет данных" : num(value);
@@ -2442,12 +2551,19 @@ function renderRaid(R){
       ${topIssues(R.issues).length ? `<h3 style="margin-top:16px">Кому что поправить</h3>` + topIssues(R.issues).map(i=>`<div class="issue"><div class="who"><b>${esc(i.player)}</b><span>${esc(i.role)}, ${esc(who(i.cls, i.spec))}</span></div>
           <div class="gwrap">${guideText(i.text, R.guide_links, R.guide_videos, guideInfo)}${guideDesc(i.text, guideInfo)}</div><span class="sev s${i.severity}">${i.kind?esc(i.kind):""}</span></div>`).join("") : ""}
     </div>
+    ${reviewForever(R)}
     <details class="more" id="more"><summary>Подробности: полученный урон и сейвы, игроки, механики, смерти, пуллы</summary>
     <div class="legend raidleg"><span><i class="role tank"></i>Танк</span><span><i class="role healer"></i>Лекарь</span><span><i class="role dps"></i>DPS</span></div>
     <div class="tabs" role="tablist">${tabs.map(([k,t],i)=>`<button role="tab" aria-selected="${i==0}" aria-controls="p-${k}" id="t-${k}">${t}</button>`).join("")}</div>
     ${tabs.map(([k],i)=>`<div class="panel ${i==0?"on":""}" role="tabpanel" id="p-${k}" aria-labelledby="t-${k}"></div>`).join("")}
     </details>`;
   el.hidden = false;
+  const week = el.querySelector("[data-week]");
+  if (week) week.onclick = async () => {
+    week.disabled = true;
+    await compareHistory(R,el.querySelector("[data-week-result]"));
+    week.disabled = false;
+  };
   /* Вкладки рисуются при первом открытии (раньше — все сразу со всеми графиками): на телефоне разбор открывается быстрее */
   const lazy = {};
   const openLazy = id => { const fn = lazy[id]; if (fn) { delete lazy[id]; fn(); } };

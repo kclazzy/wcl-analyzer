@@ -95,3 +95,20 @@ assert.equal(comparison.length, 2);
 assert.equal(comparison.find(r => r.id === 1).cells[1], undefined);
 assert.equal(context.compareRaidPlayers(raids, "healer", "лё")[0].cells[1].potion_names, "Зелье защиты ×1");
 assert.equal(context.compareRaidPlayers(raids, "tank", "").length, 0);
+
+const wipe = {kill:false, deaths_known:true, deaths_before_tail:1, first_death:{player:"А",ability:"Лёд"}};
+const wipes = context.wipeSummary([wipe, wipe, {...wipe,kill:true}, {...wipe,deaths_before_tail:0}, {kill:false,deaths_known:false}]);
+assert.equal(wipes.total,4);
+assert.equal(wipes.known,3);
+assert.equal(wipes.groups[0].players.length,2);
+const current = {info:{site:"forever",code:"now",encounter:12,difficulty:"10",kill:true,started:900000000},
+  players:[{id:2,name:"А",server:"Мир",role:"dps",cls:"Mage",deaths:0}]};
+const previous = {info:{...current.info,code:"before",started:900000000-7*86400000}, players:[{...current.players[0],id:5,deaths:2}]};
+assert.equal(context.weekComparison(current,[previous]).rows[0].before.deaths,2);
+for (const change of [{kill:false},{site:"www"},{encounter:1},{difficulty:"25"},{started:899000000}])
+  assert.equal(context.weekComparison(current,[{...previous,info:{...previous.info,...change}}]),null);
+assert.equal(context.weekComparison(current,[{...previous,players:[{...previous.players[0],server:"Другой"}]}]),null);
+assert.equal(context.weekComparison(current,[{...previous,players:[...previous.players,...previous.players]}]),null);
+assert.equal(context.scoreText({covered:1,eligible:4}),"25% (1/4)");
+assert.equal(context.scoreText(undefined),"—");
+assert.ok(!context.scoreText({covered:"<img>",eligible:4}).includes("<img>"));

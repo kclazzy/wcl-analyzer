@@ -61,6 +61,7 @@ def test_forever_saves():
         path = write_raid_workbook(result, Path(directory) / "forever.xlsx")
         with path.open("rb") as file:
             sheet = load_workbook(file)["Против топа"]
+            assert "Химия по школам" in [v for r in sheet.parent["Игроки"].values for v in r]
             values = [cell for row in sheet.values for cell in row if isinstance(cell, str)]
             targets = [cell.hyperlink.target for row in sheet.iter_rows() for cell in row if cell.hyperlink]
         assert any(url.startswith("https://www.wowhead.com/forever/ru/spell=") for url in targets)

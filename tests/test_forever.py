@@ -648,7 +648,32 @@ def test_bubble():
     assert mechanic() is None
 
 
+def test_roster_rotations():
+    from wcl_analyzer.raid import analyze_raid, fetch_raid_raw
+    from wcl_analyzer.raid_demo import PET
+    raw = fetch_raid_raw(ForeverClient(), DEMO_URL, log=lambda *_: None)
+    pid = PID["Игрок"]
+    raw["casts"] = [{"type": "cast", "sourceID": src, "timestamp": raw["fight"]["startTime"] + t,
+                     "abilityGameID": sid} for t, src, sid in [
+                         (3000, pid, 1305053), (2000, pid, 116), (4000, pid, 116), (5000, PET, 116),
+                         (6000, pid, 1), (3000, PID["Элария"], 2061), (1000, PID["Гронвальд"], 871)]]
+    result = analyze_raid(raw)
+    players = {p["name"]: p for p in result["players"]}
+    assert len(players) == len(ROSTER)
+    for name in ("Игрок", "Элария", "Гронвальд"):
+        assert players[name]["rotation"]["count"] and players[name]["parse"] is not None
+        assert players[name]["bracket"] is not None
+    rotation = players["Игрок"]["rotation"]
+    assert rotation["count"] == 3 and rotation["cpm"] == round(180/result["info"]["duration_s"], 2)
+    assert [a["id"] for a in rotation["opener"]] == [116, 1305053, 116]
+    assert rotation["spells"][0]["count"] == 2
+    assert players["Брам"]["rotation"]["count"] == 0
+    raw["rankings"] = None
+    assert all(p["parse"] is None and p["bracket"] is None for p in analyze_raid(raw)["players"])
+
+
 if __name__ == "__main__":
+    test_roster_rotations()
     test_bubble()
     test_death_review()
     test_available_saves()

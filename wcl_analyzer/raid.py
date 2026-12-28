@@ -252,10 +252,12 @@ def _ilvl(p: dict) -> float | None:
     return None
 
 
-def _parse_ranks(r) -> dict:
-    """Процентиль игроков боя по имени (и запасной ключ — номер). Разбор — общий с поиском боя."""
-    from .collect import player_percentiles
-    return {k: v["rank"] for k, v in player_percentiles(r).items()}
+def _rotation(casts, duration, name):
+    """События cast самого игрока. Частота за полную длительность боя."""
+    counts = Counter(sid for _, sid in casts)
+    return {"count": len(casts), "cpm": round(60 * len(casts) / duration, 2),
+            "opener": [{"t": round(t, 2), "id": sid} for t, sid in sorted(casts, key=lambda x: x[0])[:12]],
+            "spells": [{"id": sid, "name": name(sid), "count": n} for sid, n in counts.most_common()]}
 
 
 def _occurrences(times: list[float], gap: float = 3.0) -> list[float]:
@@ -493,7 +495,10 @@ def analyze_raid(raw: dict, avoidable: set | None = None) -> dict:
 
     dmg = {int(e["id"]): e for e in _entries(raw.get("dmg_table")) if "id" in e}
     heal = {int(e["id"]): e for e in _entries(raw.get("heal_table")) if "id" in e}
-    ranks = _parse_ranks(raw.get("rankings"))
+    from .collect import player_percentiles
+    ranks = player_percentiles(raw.get("rankings")) if kill else {}
+    roster_names = Counter(p["name"] for p in players.values())
+    personal_casts = defaultdict(list)
 
     # ------------------------------------------------------- касты игроков
     casts_by: dict[int, list[tuple[float, int]]] = defaultdict(list)
@@ -522,6 +527,8 @@ def analyze_raid(raw: dict, avoidable: set | None = None) -> dict:
             cast_tgt[src]["boss" if tg in boss_actor else "add"] += 1
         if src != int(ev["sourceID"]):
             continue
+        if ab > 1 and 0 <= t <= dur:
+            personal_casts[src].append((t, ab))
         potion = POTIONS.get(ab) if forever else None
         if potion or POTION_RE.search(name):
             potion_uses[src][potion or name] += 1
@@ -656,6 +663,7 @@ def analyze_raid(raw: dict, avoidable: set | None = None) -> dict:
         per = taken.get(pid, {})
         sel = sum(d for ab, (d, _) in per.items() if ab in selective_ids)
         top_sel = max(((ab, d, h) for ab, (d, h) in per.items() if ab in selective_ids), key=lambda x: x[1], default=None)
+        rank = ranks.get(p["name"], {}) if roster_names[p["name"]] == 1 else {}
         uses = potion_uses[pid]
         seen = sum(uses.values())
         count = max(p["potions"] or 0, seen)
@@ -665,7 +673,8 @@ def analyze_raid(raw: dict, avoidable: set | None = None) -> dict:
             "damage": round(float(de.get("total", 0))), "dps": float(de.get("total", 0)) / dur,
             "healing": round(float(he.get("total", 0))), "hps": float(he.get("total", 0)) / dur,
             "active": min(1.0, active) if active is not None else None,
-            "parse": ranks.get(p["name"], ranks.get(pid)),
+            "parse": rank.get("rank"), "bracket": rank.get("ilvl"),
+            "rotation": _rotation(personal_casts[pid], dur, nm),
             "deaths": sum(1 for d in deaths if d["id"] == pid),
             "first_death": _r(first_death.get(pid)),
             "potions": count, "potion_names": _use_names(uses, count - seen) or "Не зафиксированы",

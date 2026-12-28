@@ -162,3 +162,37 @@ assert.equal(rated.players[0].score,undefined);
 assert.equal(context.withRotationScores(rated,{rot:{info:{fight_id:4},players:[{id:2,detail:{brief:briefScore}}]}}).players[1].score.total,75);
 assert.equal(context.scoreLabel({total:0}),"0/100");
 assert.equal(context.scoreLabel(null),"—");
+
+// Вкладка разбора Forever. Одинаковая граница для всех событий текущего боя.
+vm.runInContext(code("function reviewKey(", "function renderRaid(R)"), context);
+const raidReview = {
+  info:{site:"forever", encounter:7, difficulty:"H", duration_s:60, kill:false},
+  players:[{id:1,role:"tank"},{id:2,role:"dps"}],
+  abilities:[{id:11,avoidable:true},{id:12}],
+  deaths:[{t:20,id:2,ability_id:11},{t:50,id:1,ability_id:11,wipe_tail:true}],
+  extras:{incidents:[[3,1,11,200,[]],[20,2,11,100,null],[21,2,12,10,[]],[49,2,11,40,[]]],
+          missed_kicks:[{seconds:[18,25,48]}]},
+};
+const reportFor = (mode,rules={})=>context.reviewFight(raidReview,mode,rules);
+assert.equal(reportFor("tail").groups[0].errors,1);
+assert.equal(reportFor("tail").groups[0].lethal,1);
+assert.equal(reportFor("all").groups[0].errors,2);
+assert.equal(reportFor("1").kicks.length,1);
+assert.equal(reportFor("2").kicks.length,3);
+assert.equal(reportFor("1").groups[0].damage,300);
+assert.equal(reportFor("all",{11:"required"}).groups[0].errors,0);
+assert.equal(reportFor("tail",{11:"required",12:"avoid"}).groups[0].id,12);
+assert.equal(reportFor("tail").groups[1].errors,0);
+const key = context.reviewKey(raidReview.info);
+for (const diff of [{site:"www"},{encounter:8},{difficulty:"M"}])
+  assert.notEqual(key,context.reviewKey({...raidReview.info,...diff}));
+raidReview.info.kill=true;
+assert.equal(reportFor("1").kicks.length,3);
+const tries = [{n:1,death_events:[{ability:"X"},{ability:"X"},{ability:"Y",tail:true}]},
+  {n:2,death_events:[]},{n:3,kill:true,death_events:[{ability:"X"}]},{n:4}];
+assert.equal(context.reviewWipes(tries,"tail").known,2);
+assert.equal(context.reviewWipes(tries,"tail").rows.length,1);
+assert.equal(context.reviewWipes(tries,"all").rows.length,2);
+assert.equal(context.reviewWipes(tries,"2").rows[0].count,2);
+assert.equal(context.reviewWipes(tries,"1").rows[0].count,1);
+assert.equal(context.reviewWipes(tries,"all").rows[0].pulls.size,1);

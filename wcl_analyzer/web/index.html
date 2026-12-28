@@ -2708,6 +2708,144 @@ function deathBody(d){
     <p class="worse"><b>0,000 · Смерть</b> · ${esc(d.ability)}</p>`;
 }
 
+function reviewKey(info){
+  return JSON.stringify([info.site,info.encounter || info.boss,info.difficulty,!!info.demo]);
+}
+
+function reviewWindow(info,deaths,mode){
+  if (info.kill || mode==="all") return ()=>true;
+  if (mode==="tail") return t=>t<info.duration_s-15;
+  const last = deaths[Number(mode)-1];
+  return t=>!last || t<=last.t;
+}
+
+function reviewFight(R,mode,rules){
+  const keep = reviewWindow(R.info,R.deaths,mode);
+  const players = new Map(R.players.map(p=>[p.id,p]));
+  const groups = new Map(R.abilities.map(a=>[a.id,{
+    ...a,rule:rules[a.id] || (a.avoidable?"avoid":"unknown"),
+    hits:[],errors:0,damage:0,lethal:0
+  }]));
+  for (const [t,pid,id,damage,saves] of R.extras.incidents){
+    const g = groups.get(id), player = players.get(pid);
+    if (!g || !player || !keep(t)) continue;
+    const error = g.rule==="avoid" && player.role!=="tank";
+    g.errors += Number(error);
+    g.damage += damage;
+    g.hits.push({t,player,damage,saves,error});
+  }
+  for(const d of R.deaths){
+    const g = groups.get(d.ability_id);
+    if (g && keep(d.t)) g.lethal++;
+  }
+  const kicks = R.extras.missed_kicks.flatMap(k=>k.seconds.filter(keep).map(t=>({...k,t})));
+  return {kicks:kicks.sort((a,b)=>a.t-b.t),groups:[...groups.values()].sort((a,b)=>
+    b.errors-a.errors || b.lethal-a.lethal || b.damage-a.damage)};
+}
+
+function reviewWipes(pulls,mode){
+  const wipes = pulls.filter(p=>!p.kill), known = wipes.filter(p=>Array.isArray(p.death_events));
+  const groups = new Map();
+  for(const p of known){
+    const ds = p.death_events;
+    const selected = mode==="tail" ? ds.filter(d=>!d.tail) : ds.slice(0,Number(mode)||ds.length);
+    for(const d of selected){
+      if (!groups.has(d.ability)) groups.set(d.ability,{ability:d.ability,pulls:new Set(),count:0,events:[]});
+      const g = groups.get(d.ability);
+      g.pulls.add(p.n);
+      g.count++;
+      g.events.push({...d,n:p.n});
+    }
+  }
+  return {total:wipes.length,known:known.length,rows:[...groups.values()].sort((a,b)=>
+    b.pulls.size-a.pulls.size || b.count-a.count)};
+}
+
+function reviewWipeTable(w){
+  if (!w.total) return "";
+  return box("Вайпы · "+w.total,
+    "Сведения о смертях есть для "+w.known+" из "+w.total+" попыток. Один пулл может попасть в несколько строк. Последний удар сам по себе не доказывает причину вайпа.",
+    table(["Последний удар","Попытки","Смерти","Кто и когда"],w.rows.map(g=>[
+      esc(g.ability),g.pulls.size+" / "+w.known+" · "+Math.round(100*g.pulls.size/w.known)+"%",g.count,
+      '<details><summary>Эпизоды</summary>'+g.events.map(e=>"№"+e.n+" · "+mmss(e.t)+" · "+esc(e.player)).join("<br>")+"</details>"
+    ]),{empty:w.known?"В выбранных пределах смертей нет.":"Данные о смертях недоступны."}));
+}
+
+function reviewHitTable(g){
+  const hits = [...g.hits].sort((a,b)=>a.t-b.t);
+  return box(g.name+" · "+g.damage_type,
+    g.errors ? "Проверьте позицию и назначение каждого игрока перед попаданием. Повторные тики учитываются отдельно." :
+    "Сверьте назначение цели и тактику. Прочерк означает, что подходящая аура в логе не найдена.",
+    table(["Когда","Игрок","Роль","Урон","Личные сейвы","Разбор"],hits.map(h=>[
+      mmss(h.t),esc(h.player.name),esc(h.player.role_ru),num(h.damage),
+      h.saves===null?"Нет данных":esc(h.saves.join(", ")||"—"),
+      h.error?"Избегаемое попадание":h.player.role==="tank"?"Танк · без оценки":"Без оценки"
+    ]),{flag:i=>hits[i].error}));
+}
+
+function reviewRule(g,rules){
+  if(g.id<=1) return "Без оценки";
+  const values = [["",g.avoidable?"По списку · избегаемый":"Неизвестно"],["avoid","Избегаемый"],["required","Обязательный"]];
+  return '<select aria-label="Правило для '+esc(g.name)+'" data-rule="'+Number(g.id)+'">'+
+    values.map(([v,label])=>'<option value="'+v+'"'+(rules[g.id]===v?' selected':'')+'>'+label+'</option>').join("")+'</select>';
+}
+
+function reviewContent(R,mode,rules){
+  const {groups,kicks} = reviewFight(R,mode,rules);
+  const errors = groups.reduce((s,g)=>s+g.errors,0);
+  const link = a=>spellLink(a.name,spellGuide({id:a.id},R.info.site).url);
+  const main = box("Избегаемые попадания · "+errors+"   /   Пропущенные прерывания · "+kicks.length,
+    "Охват показывает, кого задела способность. Задайте правило по тактике босса. Учитываются только избегаемые попадания по нетанкам, включая поглощённый урон. Правила действуют в этой вкладке для данного босса и сложности на этом устройстве.",
+    table(["Механика","Правило","Ошибки","Последний удар","Урон","Попадания"],groups.map(g=>[
+      link(g)+'<div class="sub">'+esc(g.damage_type)+" · "+esc(g.category)+"</div>",
+      reviewRule(g,rules),g.rule==="avoid"?g.errors:"—",g.lethal,num(g.damage),
+      '<button class="linkbtn" data-detail="'+Number(g.id)+'">Показать · '+g.hits.length+'</button>'
+    ]),{flag:i=>groups[i].errors>0}));
+  const missed = kicks.length ? box("Проверьте очередь прерываний",
+    "Каст прошёл, хотя эту же способность прерывали в бою. Проверьте, требовалось ли прерывание.",
+    table(["Время","Способность"],kicks.map(k=>[mmss(k.t),link(k)]))) : "";
+  return {groups,html:main+'<div data-episodes></div>'+missed+reviewWipeTable(reviewWipes(R.pulls,mode))};
+}
+
+function bindReview(panel,R){
+  const key = reviewKey(R.info);
+  const rules = {...prefs().mechanics?.[key]};
+  panel.innerHTML = '<div class="box"><label>События на вайпах <select id="review-limit">'+
+    '<option value="tail">Без последних 15 секунд</option>'+
+    [1,2,3,5].map(n=>'<option value="'+n+'">По '+n+'-ю смерть включительно</option>').join("")+
+    '<option value="all">Весь бой</option></select></label>'+
+    '<p class="sub">Фильтр действует только здесь. Килл всегда показан целиком. Нажмите на число попаданий для разбора.</p>'+
+    '<div role="status"></div></div><div data-review></div>';
+  const limit = panel.querySelector("select"), body = panel.querySelector("[data-review]");
+  let selected;
+  function paint(){
+    const view = reviewContent(R,limit.value,rules);
+    body.innerHTML = view.html;
+    const episodes = body.querySelector("[data-episodes]");
+    const detail = id=>{
+      selected = id;
+      episodes.innerHTML = reviewHitTable(view.groups.find(g=>g.id===id));
+    };
+    if(selected!=null) detail(selected);
+    body.querySelectorAll("[data-detail]").forEach(b=>b.onclick=()=>{
+      detail(+b.dataset.detail);
+      episodes.scrollIntoView({block:"start"});
+    });
+  }
+  limit.onchange = paint;
+  body.onchange = e=>{
+    const id = e.target.dataset.rule;
+    if(!id) return;
+    if(e.target.value) rules[id]=e.target.value;
+    else delete rules[id];
+    const p = prefs();
+    const saved = store.set("wclPrefs",{...p,mechanics:{...p.mechanics,[key]:rules}});
+    panel.querySelector('[role="status"]').textContent = saved?"":"Правило действует до закрытия вкладки. Не удалось сохранить настройки.";
+    paint();
+  };
+  paint();
+}
+
 function renderRaid(R){
   charts.splice(0).forEach(c => c.destroy());
   const I = R.info, S = R.summary, fd = S.first_death;
@@ -2718,6 +2856,8 @@ function renderRaid(R){
   }));
   const outcome = I.kill ? "килл" : (I.boss_pct!=null ? `вайп на ${num(I.boss_pct,1)}% здоровья босса` : "вайп");
   const tabs = [["r-sum","Обзор"],["r-cd","Полученный урон и сейвы"],["r-dmg","Нанесение урона"],["r-tank","Танки"],["r-heal","Лекари"],["r-kick","Прерывания"],["r-pl","Игроки"],["r-mech","Механики"],["r-death","Смерти"],["r-pull","Пуллы"]];
+  const hasReview = site==="forever" && Array.isArray(R.extras?.incidents);
+  if (hasReview) tabs.splice(1,0,["r-review","Ошибки рейда"]);
   const el = resEl();
   el.innerHTML = `
     ${I.demo?'<div class="demo-flag">Демо: синтетический рейд, не реальный лог</div>':""}
@@ -2751,7 +2891,7 @@ function renderRaid(R){
     </div>
     ${rotationPanel(R)}
     ${reviewForever(R)}
-    <details class="more" id="more"><summary>Подробности: полученный урон и сейвы, игроки, механики, смерти, пуллы</summary>
+    <details class="more" id="more"><summary>Подробности: ${hasReview?"ошибки рейда, ":""}полученный урон и сейвы, игроки, механики, смерти, пуллы</summary>
     <div class="legend raidleg"><span><i class="role tank"></i>Танк</span><span><i class="role healer"></i>Лекарь</span><span><i class="role dps"></i>DPS</span></div>
     <div class="tabs" role="tablist">${tabs.map(([k,t],i)=>`<button role="tab" aria-selected="${i==0}" aria-controls="p-${k}" id="t-${k}">${t}</button>`).join("")}</div>
     ${tabs.map(([k],i)=>`<div class="panel ${i==0?"on":""}" role="tabpanel" id="p-${k}" aria-labelledby="t-${k}"></div>`).join("")}
@@ -2767,6 +2907,7 @@ function renderRaid(R){
   };
   /* Вкладки рисуются при первом открытии (раньше — все сразу со всеми графиками): на телефоне разбор открывается быстрее */
   const lazy = {};
+  if(hasReview) lazy["r-review"] = ()=>bindReview($("#p-r-review"),R);
   const openLazy = id => { const fn = lazy[id]; if (fn) { delete lazy[id]; fn(); } };
   $("#more").addEventListener("toggle", () => charts.forEach(c => c.resize()));
   el.querySelectorAll(".tabs button").forEach(b => b.onclick = () => {

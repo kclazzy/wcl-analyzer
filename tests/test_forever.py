@@ -150,6 +150,11 @@ def test_forever_wowhead_links():
     from wcl_analyzer.discord import ability_links
     from wcl_analyzer.raid import guide_info_for
 
+    shadow = "https://www.wowhead.com/forever/ru/spell=1305053/shadow-barrage"
+    assert wowhead.mechanic_url(1305053, "forever") == shadow
+    assert wowhead.mechanic_url(1305053, "www") == "https://www.wowhead.com/ru/spell=1305053"
+    with patch.dict(wowhead._MEM, {"forever:1305053": {"url": "https://www.wowhead.com/ru/spell=1305053"}}, clear=True):
+        assert wowhead.lookup([1305053], save=False, site="forever")[1305053]["url"] == shadow
     names = {1305959: "Venomous Surge"}
     mech = "https://www.wowhead.com/forever/ru/spell=1305959"
     save = "https://www.wowhead.com/forever/ru/spell=11958"

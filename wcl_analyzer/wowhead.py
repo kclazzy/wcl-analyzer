@@ -23,6 +23,8 @@ from concurrent.futures import ThreadPoolExecutor
 # Season of Discovery и Era используют общий каталог Wowhead Classic.
 WOWHEAD_PATHS = {"www": "", "classic": "/mop-classic", "fresh": "/tbc",
                  "sod": "/classic", "vanilla": "/classic", "forever": "/forever"}
+# Подтверждённые пути для ссылок до загрузки подсказки и в офлайн-отчётах.
+SPELL_SLUGS = {"forever": {1305053: "shadow-barrage"}}
 UA = "WCL-Analyzer (+https://github.com/kclazzy/wcl-analyzer)"
 MAX_DESC = 280
 VERSION = 3   # способ обработки описаний; поменялся — сборщик гайдов перекачивает описания заново
@@ -32,9 +34,14 @@ _MEM: dict = {}
 _LOCK = threading.Lock()
 
 
-def page_url(spell_id, site: str = "www") -> str:
+def _spell_base(spell_id, site: str) -> str:
     path = WOWHEAD_PATHS.get(site, "")
     return f"https://www.wowhead.com{path}/ru/spell={int(spell_id)}"
+
+
+def page_url(spell_id, site: str = "www") -> str:
+    slug = SPELL_SLUGS.get(site, {}).get(int(spell_id))
+    return _spell_base(spell_id, site) + (f"/{slug}" if slug else "")
 
 
 def mechanic_url(spell_id: int | None, site: str = "www") -> str | None:
@@ -121,7 +128,7 @@ def fetch(spell_id, timeout: float = 8, site: str = "www") -> dict | None:
             base = f"{path}/ru/spell={int(spell_id)}"
             link = re.search(r'href="' + re.escape(base) + r'(/[^"?#]+)"', data.get("tooltip") or "")
             if link:
-                info["url"] = page_url(spell_id, site) + link.group(1)
+                info["url"] = _spell_base(spell_id, site) + link.group(1)
         return info
     except Exception:  # noqa: BLE001 — описание необязательно
         return None
@@ -190,4 +197,8 @@ def lookup(spell_ids, save: bool | None = None, limit: int = 15, timeout: float 
                                                 ensure_ascii=False), encoding="utf-8")
                     except OSError:
                         pass
+    for sid, info in out.items():
+        url = info.get("url")
+        if url and not url.startswith(_spell_base(sid, site) + "/"):
+            out[sid] = {**info, "url": page_url(sid, site)}
     return out

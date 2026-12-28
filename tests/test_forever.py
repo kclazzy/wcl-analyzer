@@ -694,7 +694,33 @@ def test_roster_rotations():
     assert all(p["parse"] is None and p["bracket"] is None for p in analyze_raid(raw)["players"])
 
 
+def test_incident_data():
+    from wcl_analyzer.raid import analyze_raid, fetch_raid_raw
+    raw = fetch_raid_raw(ForeverClient(), DEMO_URL, log=lambda *_: None)
+    pid = PID["Игрок"]
+    t = raw["fight"]["startTime"] + 30000
+    event = dict(timestamp=t, sourceID=BOSS, targetID=pid, abilityGameID=1305053)
+    hit = dict(event, type="damage", amount=90, absorbed=10)
+    raw.update(taken=[hit, dict(hit, sourceID=pid), dict(hit, abilityGameID=1309636)],
+               personal_buffs=[dict(event, type="applybuff", timestamp=t-500, sourceID=pid, abilityGameID=642)],
+               interrupts=[dict(event, type="interrupt", extraAbilityGameID=444)],
+               boss_casts=[dict(event, type="cast", abilityGameID=444)])
+    raw["pulls"] = [dict(fight=raw["fight"], deaths=[dict(event, type="death")])]
+    r = analyze_raid(raw, {1305053})
+    assert r["extras"]["incidents"] == [[30, pid, 1305053, 100, ["Божественный щит"]]]
+    assert r["abilities"][0]["avoidable"]
+    assert r["extras"]["missed_kicks"][0]["seconds"] == [30]
+    assert r["pulls"][0]["death_events"][0]["player"] == "Игрок"
+    raw["personal_buffs"] = None
+    r = analyze_raid(raw)
+    assert not r["abilities"][0]["avoidable"]
+    assert r["extras"]["incidents"][0][-1] is None
+    raw["site"] = "www"
+    assert "incidents" not in analyze_raid(raw)["extras"]
+
+
 if __name__ == "__main__":
+    test_incident_data()
     test_roster_rotations()
     test_bubble()
     test_death_review()

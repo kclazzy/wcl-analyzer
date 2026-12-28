@@ -460,6 +460,10 @@ def _use_names(uses, missing=0):
     return ", ".join(labels)
 
 
+def _avoidable(ab, nm, rules):
+    return str(ab) in rules or nm(ab).lower() in rules
+
+
 def analyze_raid(raw: dict, avoidable: set | None = None) -> dict:
     """avoidable — id или названия механик, урон от которых считается ошибкой (spell_meta.json: _avoidable)."""
     avoidable = {str(x).lower() for x in (avoidable or set())}
@@ -609,7 +613,7 @@ def analyze_raid(raw: dict, avoidable: set | None = None) -> dict:
         occ = _occurrences(hits_by_ab[ab]) or sorted(boss_cast_times.get(ab, []))
         top = sorted(((pid, d, h) for pid, (d, h) in per.items() if pid not in tanks), key=lambda x: -x[1])[:3]
         abilities.append({
-            "id": ab, "name": nm(ab), "category": cat, "damage_type": school_name(schools.get(ab)),
+            "id": ab, "name": nm(ab), "category": cat, "avoidable": _avoidable(ab, nm, avoidable), "damage_type": school_name(schools.get(ab)),
             "url": mechanic_url(ab, site),
             "total": round(tot), "share_total": tot / total_taken,
             "hits": sum(h for _, h in per.values()), "players_hit": len(per), "share_hit": share_hit,
@@ -740,6 +744,10 @@ def analyze_raid(raw: dict, avoidable: set | None = None) -> dict:
                       "first_death": ({"t": _r(ds[0][0]), "time": _fmt_t(ds[0][0]), "player": ds[0][1],
                                        "ability": ds[0][2]} if ds else None),
                       "selected": int(x["id"]) == fid, "deaths_known": pp["deaths"] is not None})
+        if forever and pp["deaths"] is not None:
+            pulls[-1]["death_events"] = [{"t": round(t, 3), "player": name, "ability": ability,
+                                           "tail": t >= xd - WIPE_TAIL_S and not x.get("kill")}
+                                          for t, name, ability in ds]
         if pp["deaths"] is None:
             pulls[-1].update({"deaths": None, "deaths_before_tail": None})
 
@@ -1229,6 +1237,9 @@ def _raid_extras(raw, players, rows, deaths, casts_by, cast_tgt, last_hits, take
         casts_by_save = defaultdict(list)
         for c in raid_cds:
             casts_by_save[c["pid"], c["id"]].append(c)
+        from .forever_damage import incident_rows
+        out["incidents"] = list(incident_rows(last_hits, schools, spans, players, casts_by_save,
+                                              buff_events is not None))
         spike_coverage(spikes, schools, spans, players, casts_by_save, buff_events is not None)
     else:
         order = sorted(spikes, key=lambda x: x["t"])
@@ -1334,8 +1345,9 @@ def _raid_extras(raw, players, rows, deaths, casts_by, cast_tgt, last_hits, take
         ab = int(ev.get("abilityGameID", 0))
         if ev.get("type") == "cast" and ab in kickable:
             missed[ab] += 1
-            missed_t[ab].append(_fmt_t(rel(ev)))
-    out["missed_kicks"] = [{"name": nm(ab), "count": c, "times": missed_t[ab][:6]} for ab, c in missed.most_common()]
+            missed_t[ab].append(round(rel(ev), 3))
+    out["missed_kicks"] = [{"name": nm(ab), "count": c, "times": [_fmt_t(t) for t in missed_t[ab][:6]],
+                            "id": ab, "seconds": missed_t[ab]} for ab, c in missed.most_common()]
 
     # 5. Цепочка вайпа: первые смерти и что последовало
     chain = None
@@ -1352,7 +1364,7 @@ def _raid_extras(raw, players, rows, deaths, casts_by, cast_tgt, last_hits, take
     if avoidable:
         for pid, per in taken.items():
             for ab, (d, h) in per.items():
-                if str(ab) in avoidable or nm(ab).lower() in avoidable:
+                if _avoidable(ab, nm, avoidable):
                     avoid.append({"name": players[pid]["name"], "id": pid, "ability": nm(ab),
                                   "damage": round(d), "hits": h})
         avoid.sort(key=lambda x: -x["damage"])

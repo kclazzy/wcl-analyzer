@@ -145,3 +145,14 @@ def bubble_mechanics(raw, casts, spans, deaths, rel, nm):
             (_, evidence), t, sid = min(matches)
             cast["next_mechanic"] = dict(ability=nm(sid), id=sid, time=_fmt_t(t),
                                           delay=round(t - start, 3), evidence=evidence)
+
+
+def incident_rows(last_hits, schools, spans, players, casts, known):
+    """Компактная запись для фильтра на телефоне. None означает отсутствие выгрузки аур."""
+    for pid, hits in last_hits.items():
+        for t, sid, damage in hits:
+            names = None
+            if known:
+                saves = active_saves([(t, pid, sid)], schools, spans, players, casts)
+                names = [s["name"] for s in saves]
+            yield [round(t, 3), pid, sid, round(damage), names]

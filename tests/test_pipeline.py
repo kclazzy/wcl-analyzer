@@ -2254,6 +2254,8 @@ def test_raid_rotation():
         f.write(job["xlsx"]); f.flush()
         wb = load_workbook(f.name)
         assert wb.sheetnames[:2] == ["Ротация рейда", "Что исправить"] and "Ильвен" in wb.sheetnames, wb.sheetnames
+        scores = {p["name"]:p["detail"]["brief"]["rotation_score"]["total"] for p in job["result"]["players"]}
+        assert {row[0]:row[14] for row in wb["Ротация рейда"].values if row[0] in scores} == scores
     print("OK ротация рейда: 5 DPS, общие проблемы, переход к игроку, Excel")
 
 

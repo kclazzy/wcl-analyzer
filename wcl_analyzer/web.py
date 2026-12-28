@@ -1286,7 +1286,8 @@ def to_json(r: CompareResult, job_id: str) -> dict:
     g, gr = mm["gcd"], agg["gcd"]
     return {
         "mode": "player",
-        "info": {"name": me.name, "cls": me.cls, "spec": me.spec, "boss": me.encounter_name,
+        "info": {"actor_id": me.actor_id, "fight_id": me.fight_id,
+                 "name": me.name, "cls": me.cls, "spec": me.spec, "boss": me.encounter_name,
                  "difficulty": me.difficulty_name, "duration": _fmt_t(me.duration), "kill": me.kill,
                  "url": me.url, "ref_label": ref.label, "ref_n": ref.n, "dps": _num(me.dps, 0),
                  "ref_dps": _num(agg["dps"]["median"], 0), "demo": me.report_code.startswith("DEMO"),

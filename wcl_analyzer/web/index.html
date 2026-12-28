@@ -158,6 +158,8 @@ tr.noise td{color:var(--muted)}
 
 /* Таблицы */
 .tw{overflow-x:auto}
+.score-detail{border:1px solid var(--line);border-radius:10px;padding:12px;margin:12px 0}
+.score-detail summary{font-weight:bold;cursor:pointer;color:var(--ink)}
 .rot-list{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0}
 .rot-list button{border:1px solid var(--line);border-radius:8px;padding:8px;background:var(--panel);color:var(--ink);cursor:pointer}
 .rot-list button[aria-selected=true]{outline:2px solid var(--you);font-weight:bold}
@@ -1459,6 +1461,35 @@ function reviewForever(R){
     })))+'<p class="hint">Доля школы рассчитана по входящему урону за весь бой с учётом поглощения. Она не показывает эффективность конкретного зелья. Прочерк означает отсутствие оценки или подтверждённого эффекта.</p></details>';
 }
 
+function scoreLabel(score){
+  return Number.isInteger(score?.total) ? score.total+"/100" : "—";
+}
+
+function withRotationScores(raid,parts){
+  const fid = raid.info?.fight_id;
+  if (!fid || !raid.players) return raid;
+  const scores = new Map();
+  if (parts.rot?.info?.fight_id === fid)
+    for (const p of parts.rot.players) scores.set(p.id,p.detail?.brief?.rotation_score);
+  for (const b of parts.pall?.bosses || [])
+    if (b.fight_id === fid) scores.set(b.actor,b.detail?.brief?.rotation_score);
+  if (parts.player?.info?.fight_id === fid)
+    scores.set(parts.player.info.actor_id,parts.player.brief?.rotation_score);
+  return {...raid,players:raid.players.map(p=>({...p,score:scores.get(p.id)}))};
+}
+
+function scoreBreakdown(score){
+  if (!score) return "";
+  const parts = score.parts.map(p=>`<b>${esc(p.label)}</b> · ${num(p.points)}/${num(p.weight)}`).join("<br>");
+  const rows = score.parts.flatMap(p=>p.items.map(x=>[
+    esc(x.name),num(x.actual,2),num(x.target,2),num(Math.max(0,x.target-x.actual),2)]));
+  return `<details class="score-detail"><summary>Ротация · ${scoreLabel(score)} · Как посчитано</summary>
+    <p>${parts}</p>
+    <p class="hint">Логов в эталоне · ${num(score.n)}. ${score.n===1?"Ориентир по одному бою особенно чувствителен к тактике. ":""}Сравнение с медианой по боссу, сложности и специализации. Время смерти исключено. Оценка не учитывает DPS и процентиль WCL.</p>
+    ${table(["Показатель","Факт","Ориентир","Не хватает"],rows,{num:[1,2,3]})}
+    <p class="hint">В каждой группе складываются применения до ориентира и делятся на сумму ориентиров. Результат умножается на вес группы и округляется. Основные касты пересчитаны на активное время, кулдауны — на время в живых. Учитываются способности из ≥60% логов эталона с ожиданием от одного применения.</p></details>`;
+}
+
 function compareRaidPlayers(raids, role, query){
   const players = new Map(), search = query.trim().toLowerCase();
   raids.forEach((raid, index) => {
@@ -1483,6 +1514,7 @@ function raidComparisonPanel(R){
       <label>Показатель<select data-metric>
         ${raids.some(k=>R.parts[k].info.site==="forever") ? '<option value="survival">Выживаемость</option><option value="protection">Химия по школам</option>' : ""}
         <option value="chemistry" selected>Химия</option><option value="dps">DPS</option><option value="hps">HPS</option>
+        ${R.parts.pall ? '<option value="score">Ротация из 100</option>' : ""}
         <option value="parse">Процентиль WCL</option><option value="bracket">Процентиль по экипировке</option><option value="cpm">Касты в минуту</option>
         <option value="taken">Полученный урон</option><option value="deaths">Смерти</option>
         <option value="active">Активность</option><option value="interrupts">Прерывания</option>
@@ -1499,12 +1531,13 @@ function raidComparisonPanel(R){
 
 function bindRaidComparison(panel, R){
   const keys = R.order.filter(k => R.kinds?.[k] === "raid");
-  const raids = keys.map(k => R.parts[k]).filter(r => r?.players?.length);
+  const raids = keys.map(k => R.parts[k]).filter(r => r?.players?.length).map(r=>withRotationScores(r,R.parts));
   const metric = panel.querySelector("[data-metric]"), role = panel.querySelector("[data-role]");
   const search = panel.querySelector("[data-search]"), grid = panel.querySelector("[data-grid]");
   const headers = raids.map(r => [r.info.boss, r.info.difficulty].filter(Boolean).join(" · "));
   const cell = (p,index) => {
     if (!p) return "—";
+    if (metric.value === "score") return scoreLabel(p.score);
     if (metric.value === "survival") return scoreText(scoreOf(raids[index],p));
     if (metric.value === "protection") return '<div class="chem">'+esc(p.protection || "—")+'</div>';
     const value = p[metric.value];
@@ -1534,7 +1567,7 @@ function showFightTab(userClick){
   const part = R.parts[k], live = !R._hid;
   quietScroll(() => {
     if (part) {
-      const sub = {...part, site:reportWowheadSite(part,R), excel: live ? "#excel-pending" : "#excel-" + R._hid, _hid: R._hid, _created: R._created};
+      const sub = {...withRotationScores(part,R.parts), site:reportWowheadSite(part,R), excel: live ? "#excel-pending" : "#excel-" + R._hid, _hid: R._hid, _created: R._created};
       if (sub.alt) sub.alt = {...sub.alt, excel: live ? "#excelalt-pending" : "#excelalt-" + R._hid};
       ({raid: renderRaid, rot: renderRaidRot, player: render, saves: renderSaves, pall: renderPlayerAll})[(R.kinds || {})[k] || k](sub);
     } else if ((R.errors || {})[k]) {
@@ -1646,6 +1679,7 @@ function render(R){
     </div>
     <div class="box brief">
       <p class="relnote">Надёжность сравнения: <b>${esc(REL_RU[B.reliability||R.reliability.overall]||B.reliability)}</b> — ${esc(B.reliability_note||"")}${R.build_note?`. ${esc(R.build_note)}`:""}</p>
+      ${scoreBreakdown(B.rotation_score)}
       <div id="progress"></div>
       <h3 style="margin-top:14px">Что сделать в следующем бою</h3>
       ${B.actions.length ? B.actions.map((a,i)=>`<div class="act"><div class="n">${i+1}</div><div><div class="do">${esc(a.do)}</div><div class="why">${esc(a.title)}${a.why?" — "+esc(a.why):""}</div></div>
@@ -2187,9 +2221,9 @@ function renderPlayerAll(R, bossFid, noScroll){
     const x = BS.find(x=>x.fid==bossFid) || {rows: []};
     const rows = [...x.rows].sort((a,b)=>(gapOf(a)??0)-(gapOf(b)??0));
     body = box(`${x.boss} — ${x.difficulty}`, `${x.kill?"Килл":"Лучший пулл"}${rows[0]?", "+rows[0].duration:""}. Игроки — от самого большого отставания от топ-1 своего спека.`,
-      table(["Игрок","Бой","DPS","Топ-1","Разница","С учётом экип.","Главное действие",""], rows.map(b=>[
+      table(["Игрок","Бой","DPS","Топ-1","Разница","С учётом экип.","Ротация","Главное действие",""], rows.map(b=>[
         `<b>${esc(b.player)}</b><div class="gsub">${esc(who(b.cls, b.spec))}</div>`, `${b.kill?"килл":"вайп"}, ${esc(b.duration)}`,
-        num(b.dps), b.ref_dps==null?"—":num(b.ref_dps), gapCell(b), pctChip(b.ilvl_pct), act(b), det(b)]),
+        num(b.dps), b.ref_dps==null?"—":num(b.ref_dps), gapCell(b), pctChip(b.ilvl_pct), scoreLabel(b.detail?.brief?.rotation_score), act(b), det(b)]),
         {num:[2,3,4], cls:"wide", empty:"На этом боссе пока никто не разобран."}));
   } else if (R.everyone) {  // сводка: игроки × боссы, в ячейке — разница с топ-1; клик — полный разбор
     // средний «рейтинг с учётом экипировки» (WCL, только киллы) по всем боссам — общий отыгрыш за вечер
@@ -2215,14 +2249,15 @@ function renderPlayerAll(R, bossFid, noScroll){
         (a => a ? `${pctChip(a.avg)}<div class="gsub">${a.n} ${plural(a.n,"босс","босса","боссов")}</div>` : '<span class="gsub">нет рейтинга</span>')(avgIlvl(pl.actor)),
         ...BS.map(x => { const r = x.rows.find(r=>r.actor===pl.actor);
           return r ? `<button class="linkbtn ${gapCls(gapOf(r))}" type="button" data-b="${B.indexOf(r)}" style="font-weight:600">${gapOf(r)==null?"—":sgn(gapOf(r),v=>pct(v,0))}</button>`
+            + `<div class="gsub">Ротация ${scoreLabel(r.detail?.brief?.rotation_score)}</div>`
             + (r.ilvl_pct!=null ? `<div class="gsub">экип. ${Math.floor(r.ilvl_pct)}</div>` : "") : '<span class="gsub">—</span>'; })]),
         {num: BS.map((_,i)=>i+2), cls:"wide", empty: allPlayers.length ? "Под этот фильтр игроков нет." : "Пока ничего не разобрано."}));
   } else {
     const iv = B.filter(b=>b.ilvl_pct!=null).map(b=>b.ilvl_pct), avg = iv.length ? iv.reduce((a,c)=>a+c,0)/iv.length : null;
     body = box("Сводка по боссам", `Разница — к DPS топ-1 на этом боссе. «С учётом экип.» — рейтинг WCL среди игроков спека с тем же уровнем предметов (только киллы)${avg!=null?`; средний рейтинг по ${iv.length} ${plural(iv.length,"боссу","боссам","боссам")} — ${Math.floor(avg)}`:""}. Вкладки сверху или «Подробно» — полный разбор.`,
-      table(["Босс","Бой","DPS","Топ-1","Разница","С учётом экип.","Главное действие",""], B.map(b=>[
+      table(["Босс","Бой","DPS","Топ-1","Разница","С учётом экип.","Ротация","Главное действие",""], B.map(b=>[
         `<b>${esc(b.boss)}</b><div class="gsub">${esc(b.difficulty)}</div>`, `${b.kill?"килл":"вайп"}, ${esc(b.duration)}`,
-        num(b.dps), b.ref_dps==null?"—":num(b.ref_dps), gapCell(b), pctChip(b.ilvl_pct), act(b), det(b)]),
+        num(b.dps), b.ref_dps==null?"—":num(b.ref_dps), gapCell(b), pctChip(b.ilvl_pct), scoreLabel(b.detail?.brief?.rotation_score), act(b), det(b)]),
         {num:[2,3,4], cls:"wide", empty:"Пока ни один босс не разобран."}));
   }
   el.innerHTML = `
@@ -2253,7 +2288,7 @@ function renderPlayerAll(R, bossFid, noScroll){
   if ($("#contAll")) $("#contAll").onclick = () => {
     if (RUNNING) return showErr("Уже идёт разбор — дождитесь, пока он закончится.");
     CONTINUE_ALL = R._hid || null;
-    const prev = B.map(b => ({boss: b.boss, difficulty: b.difficulty, kill: b.kill, dps: b.dps, ref_dps: b.ref_dps, actions: b.actions, player: b.player, ilvl_pct: b.ilvl_pct}));
+    const prev = B.map(b => ({boss: b.boss, difficulty: b.difficulty, kill: b.kill, dps: b.dps, ref_dps: b.ref_dps, actions: b.actions, player: b.player, ilvl_pct: b.ilvl_pct, score:b.detail?.brief?.rotation_score?.total}));
     run({mode: "allbosses", url: R.params.url, actor: R.params.actor, units: P.map(p=>[p.fight_id, p.actor]), prev, wait: $("#waitLimit") && $("#waitLimit").checked});
   };
   if (!noScroll) el.scrollIntoView({behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth"});
@@ -2401,11 +2436,12 @@ function renderRaidRot(R){
       <div class="chart" style="height:${70+P.length*30}px"><canvas id="cRot"></canvas></div>
     </div>
     ${box("Каждый игрок", "Главное действие — первое из трёх в его выжимке. «Подробно» открывает полный разбор игрока: выжимку, графики и все отличия.",
-      table(["Игрок","Ур. предметов","Процентиль","С учётом экип.","DPS","К топу","К эпох. топу","Надёжность","Главное действие","Эффект",""], P.map((p,i)=>[
+      table(["Игрок","Ур. предметов","Процентиль","С учётом экип.","DPS","К топу","К эпох. топу","Надёжность","Ротация","Главное действие","Эффект",""], P.map((p,i)=>[
         `<b>${esc(p.name)}</b><div style="font-size:13.5px;color:var(--muted)">${esc(who(p.cls, p.spec))}</div>`,
         ilvlCell(p), pctChip(p.rank), pctChip(p.ilvl), num(p.dps), `<span class="${p.gap<-0.1?"worse":p.gap>=0?"better":""}">${sgn(p.gap, v=>pct(v))}</span>`,
         p.mythic_gap==null ? "—" : `<span title="Эпохальный топ: ${num(p.mythic_dps)} DPS (медиана по рейтингу)">${sgn(p.mythic_gap, v=>pct(v))}</span>`,
         `<span class="tag ${p.reliability}">${esc(REL_RU[p.reliability]||p.reliability)}</span>`,
+        scoreLabel(p.detail?.brief?.rotation_score),
         esc(p.actions[0] ? p.actions[0].do : "существенных отличий нет"),
         p.actions[0] ? `<span class="imp ${p.actions[0].level}">${esc(p.actions[0].gain)}</span>` : "",
         `<button class="mini" type="button" data-i="${i}">Подробно</button>`]), {num:[1,4,5,6], cls:"wide"}))}
@@ -2576,7 +2612,7 @@ function rotationMedian(peers,id){
 function rotationPanel(R){
   if (!R.players.some(p=>p.rotation)) return "";
   return `<details class="box rotations"><summary>Ротации всех игроков · ${R.players.length}</summary>
-    <p class="hint">Число рядом с именем — процентиль результата на Warcraft Logs. Прочерк означает, что рейтинга нет. На вайпах доступны только данные боя.</p>
+    <p class="hint">Число рядом с именем — процентиль результата на Warcraft Logs. Прочерк означает, что рейтинга нет. Баллы из 100 доступны для DPS после сравнения с топом. Прочерк в оценке означает, что сравнение недоступно.</p>
     <div class="tpgrid"><label>Роль<select data-rotation-role><option value="">Все роли</option><option value="tank">Танки</option><option value="healer">Лекари</option><option value="dps">DPS</option></select></label>
     <label>Игрок<input data-rotation-search type="search" placeholder="Поиск по имени"></label></div>
     <div class="rot-list" role="tablist" aria-label="Ротация игрока"></div>
@@ -2587,6 +2623,7 @@ function rotationDetail(R,p,site){
   const r = p.rotation, peers = rotationPeers(R.players,p);
   const names = new Map(r.spells.map(s=>[s.id,s.name]));
   const header = `<h3>${esc(p.name)} · ${esc(who(p.cls,p.spec))} · ${esc(p.role_ru)}</h3>
+    ${scoreBreakdown(p.score)}
     <p>Процентиль WCL ${pctChip(p.parse)} · По экипировке ${pctChip(p.bracket)}</p>
     <p>${num(p.dps)} DPS · ${num(p.hps)} HPS · Смертей ${num(p.deaths)} · Активность ${p.active==null?"—":pct(p.active)}</p>`;
   if (!r.count) return header+'<p class="empty">В журнале нет личных применений способностей.</p>';
@@ -2625,7 +2662,7 @@ function bindRotations(root,R,site){
   function draw(){
     const players = R.players.filter(p=>p.rotation && (!role.value || p.role===role.value) &&
       p.name.toLowerCase().includes(search.value.trim().toLowerCase()));
-    list.innerHTML = players.map(p=>`<button role="tab" type="button" aria-controls="rotation-detail" id="rot-player-${esc(p.id)}"><i class="role ${esc(p.role)}"></i>${esc(p.name)} ${pctChip(p.parse)}</button>`).join("");
+    list.innerHTML = players.map(p=>`<button role="tab" type="button" aria-controls="rotation-detail" id="rot-player-${esc(p.id)}"><i class="role ${esc(p.role)}"></i>${esc(p.name)} ${pctChip(p.parse)}${p.score?" · "+scoreLabel(p.score):""}</button>`).join("");
     [...list.children].forEach((btn,i)=>{
       btn.onclick = () => selectPlayer(players[i]);
       btn.onkeydown = e=>{

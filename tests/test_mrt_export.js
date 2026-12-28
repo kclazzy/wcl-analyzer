@@ -150,3 +150,15 @@ assert.equal(context.rotationPeers(roster,{...mage,spec:""}).length,0);
 assert.equal(context.rotationMedian([peer,mage],116),3);
 assert.equal(context.rotationMedian([peer,mage],999),0);
 assert.equal(context.rotationMedian([],116),null);
+
+const rated = {info:{fight_id:4},players:[mage,peer]};
+const briefScore = {rotation_score:{total:75,n:3,parts:[]}};
+const scored = context.withRotationScores(rated,{pall:{bosses:[
+ {fight_id:4,actor:1,detail:{brief:briefScore}},
+ {fight_id:5,actor:2,detail:{brief:briefScore}}]}});
+assert.equal(scored.players[0].score.total,75);
+assert.equal(scored.players[1].score,undefined);
+assert.equal(rated.players[0].score,undefined);
+assert.equal(context.withRotationScores(rated,{rot:{info:{fight_id:4},players:[{id:2,detail:{brief:briefScore}}]}}).players[1].score.total,75);
+assert.equal(context.scoreLabel({total:0}),"0/100");
+assert.equal(context.scoreLabel(null),"—");

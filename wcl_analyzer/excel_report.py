@@ -249,6 +249,9 @@ def _brief_sheet(wb, r: CompareResult, demo, title: str = "Выжимка"):
     s = Sheet(wb, title, demo, {"A": 5, "B": 62, "C": 22, "D": 44})
     b, me = r.brief, r.me
     s.title(f"{me.name}, {spec_ru(me.cls, me.spec)} — {me.encounter_name} ({me.difficulty_name})", b["verdict"])
+    if score := b.get("rotation_score"):
+        parts = ", ".join(f"{p['label']} {p['points']}/{p['weight']}" for p in score["parts"])
+        s.note(f"Ротация {score['total']}/100 · {parts}")
     s.cell(s.row, 1, f"Надёжность сравнения: {REL_RU.get(b['reliability'], b['reliability'])} — {b['reliability_note']}"
            + (f". {r.ref.build_note}" if r.ref.build_note else ""), color="595959")
     s.row += 2
@@ -892,7 +895,7 @@ def write_raid_rotation_workbook(R: dict, path: str | Path, wb=None) -> Path:
     demo = R["info"]["demo"]
     I = R["info"]
     s = Sheet(wb, "Ротация рейда", demo, {"A": 18, "B": 28, "C": 12, "D": 14, "E": 12, "F": 13, "G": 60, "H": 18,
-                                                      "I": 14, "J": 22, "K": 16, "L": 13, "M": 14, "N": 16})
+                                                      "I": 14, "J": 22, "K": 16, "L": 13, "M": 14, "N": 16, "O": 17})
     s.title(f"Сравнение ротации рейда: {I['boss']}, {I['difficulty']}",
             f"Каждый DPS против топ-{I['top_n']} своего спека на этом боссе. Бой {I['duration']}.")
     for line in R["brief"]:
@@ -904,10 +907,11 @@ def write_raid_rotation_workbook(R: dict, path: str | Path, wb=None) -> Path:
              REL_RU.get(r["reliability"], r["reliability"]), (r["actions"][0]["do"] if r["actions"] else "существенных отличий нет"),
              (r["actions"][0]["gain"] if r["actions"] else ""),
              _v(r.get("rank"), 0), _v(r.get("ilvl"), 0), _v(r.get("mythic_dps"), 0), _v(r.get("mythic_gap"), 4),
-             _v(r.get("item_level"), 1), _v(r.get("ref_item_level"), 1)] for r in ok]
+             _v(r.get("item_level"), 1), _v(r.get("ref_item_level"), 1),
+             (r["result"].brief.get("rotation_score") or {}).get("total")] for r in ok]
     first, last = s.table(["Игрок", "Спек", "DPS", "Медиана топа", "К топу", "Надёжность", "Главное действие",
                            "Эффект", "Процентиль, %", "С учётом экипировки, %", "Эпох. топ (рейтинг)", "К эпох. топу",
-                           "Ур. предметов", "Ур. предметов топа"], rows,
+                           "Ур. предметов", "Ур. предметов топа", "Ротация из 100"], rows,
                           [None, None, F_INT, F_INT, F_SIGNED_PCT, None, None, None, F_INT, F_INT, F_INT, F_SIGNED_PCT,
                            F_1, F_1])
     if rows:
@@ -960,7 +964,7 @@ def write_player_all_workbook(R: dict, path: str | Path, wb=None) -> Path:
     if own:
         wb = Workbook()
         wb.remove(wb.active)
-    s = Sheet(wb, "Все боссы", False, {"A": 30, "B": 14, "C": 12, "D": 12, "E": 12, "F": 10, "G": 70, "H": 22, "I": 14})
+    s = Sheet(wb, "Все боссы", False, {"A": 30, "B": 14, "C": 12, "D": 12, "E": 12, "F": 10, "G": 70, "H": 22, "I": 14, "J": 17})
     I = R["info"]
     s.title(f"{I.get('name') or 'Игрок'} — все боссы отчёта",
             "Эталон на каждом боссе — топ-1 (ради экономии запросов WCL). Полный разбор босса — в приложении: «Подробно».")
@@ -973,11 +977,12 @@ def write_player_all_workbook(R: dict, path: str | Path, wb=None) -> Path:
         acts = "; ".join(str(a.get("do", "")) for a in (b.get("actions") or [])[:3] if isinstance(a, dict))
         ip = b.get("ilvl_pct")
         rows.append([str(b.get("boss", "")), str(b.get("difficulty", "")), "килл" if b.get("kill") else "вайп",
-                     b.get("dps"), top, gap, acts, str(b.get("player", "")), ip])
+                     b.get("dps"), top, gap, acts, str(b.get("player", "")), ip,
+                     ((b.get("detail") or {}).get("brief", {}).get("rotation_score") or {}).get("total", b.get("score"))])
         if isinstance(ip, (int, float)):
             by_player.setdefault(str(b.get("player", "")), []).append(float(ip))
     s.table(["Босс", "Сложность", "Бой", "DPS", "DPS топ-1", "Разница", "Что сделать в следующем бою", "Игрок",
-             "С учётом экип."], rows, [None, None, None, F_INT, F_INT, F_SIGNED_PCT, None, None, F_INT])
+             "С учётом экип.", "Ротация из 100"], rows, [None, None, None, F_INT, F_INT, F_SIGNED_PCT, None, None, F_INT, F_INT])
     if by_player:
         s.section("Средний отыгрыш за вечер", "Среднее рейтинга WCL с учётом экипировки по всем боссам (только киллы).")
         s.table(["Игрок", "Средний рейтинг с учётом экип.", "Боссов"],

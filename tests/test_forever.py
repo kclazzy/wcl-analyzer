@@ -240,6 +240,8 @@ def test_personal_timing_and_buffs():
     ]
 
     result = run_raid(client, DEMO_URL, log=lambda *_: None, talent_data=[], compare_top=False)["extras"]
+    score = result["survival"][str(paladin)]
+    assert (score["covered"], score["eligible"], score["missed"]) == (1, 2, ["Ледяная волна"])
     by_spell = {s["ability_id"]: s for s in result["spikes"]}
     assert by_spell[WAVE]["peak_t"] == 100
     assert by_spell[WAVE]["covered_ids"] == []
@@ -522,8 +524,14 @@ def test_named_consumables():
     raw["casts"] = [{"type": "cast", "sourceID": pid, "timestamp": raw["fight"]["startTime"] + t,
                      "abilityGameID": 17543} for t in (1000, 130000)]
     raw["casts"].append(dict(raw["casts"][0], abilityGameID=17539))
+    raw["report"]["masterData"]["abilities"].extend([{"gameID": WAVE, "type": 4, "name": "Fire"},
+                                                    {"gameID": SHARDS, "type": 16, "name": "Ice"}])
+    raw["taken"] = [dict(raw["casts"][0], type="damage", sourceID=BOSS, targetID=pid,
+                         abilityGameID=spell, amount=amount) for spell, amount in [(WAVE, 300), (SHARDS, 100)]]
     result = analyze_raid(raw)
     players = {p["id"]: p for p in result["players"]}
+    assert "Сильное зелье защиты от огня · Огонь 75%" in players[pid]["protection"]
+    assert "Настой всецветного сопротивления · Магия без Света 100%" in players[pid]["protection"]
     row = players[pid]
     assert "Настой всецветного сопротивления" in row["pull_chemistry"]
     assert "Эликсир мангуста" in row["pull_chemistry"]
@@ -535,7 +543,17 @@ def test_named_consumables():
     assert next(p for p in analyze_raid(raw)["players"] if p["id"] == pid)["potions"] == 2
 
 
+def test_available_saves():
+    from wcl_analyzer.forever_review import survival
+    peak = dict(coverage_known=True, targets=[1, 2], covered_players=[], ability="Волна", school=4)
+    data = dict(roster_cds=[dict(pid=1, id=1020, cd=300), dict(pid=2, id=5277, cd=300)],
+                raid_cds=[dict(pid=1, id=1020, t=10)],
+                spikes=[dict(peak, t=20), dict(peak, t=310), dict(peak, t=320, coverage_known=False)])
+    assert survival(data) == {"1": dict(eligible=1, covered=0, missed=["Волна"])}
+
+
 if __name__ == "__main__":
+    test_available_saves()
     test_named_consumables()
     test_combined_report_site()
     test_personal_count_in_top_plan()

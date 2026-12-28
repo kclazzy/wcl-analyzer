@@ -47,6 +47,7 @@ BUFF_IDS = frozenset(spell for spell in CAST_IDS if CAST_ALIASES.get(spell, spel
 
 RESIST_FLASK = 17629  # аура Flask of Chromatic Resistance
 RESIST_FLASK_ITEM = 13513
+RESIST_NAME = "Настой всецветного сопротивления"
 
 
 # ID эффекта в журнале → название предмета в каталоге Wowhead Forever.

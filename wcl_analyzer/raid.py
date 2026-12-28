@@ -18,7 +18,7 @@ from .config import DIFFICULTY_NAMES, SITE_URL
 from .damage_schools import school_name
 
 from .logs import boss_actor_ids, merge_intervals, parse_report_url
-from .forever_saves import ELIXIRS, POTIONS, RESIST_FLASK, other_flask, resist_flask
+from .forever_saves import ELIXIRS, POTIONS, RESIST_FLASK, RESIST_NAME, other_flask, resist_flask
 from .metrics import HEALTHSTONE_RE, LUST_IDS, LUST_RE, POTION_RE
 
 FLASK_RE = re.compile(r"flask|phial|фиал|настой|флакон|alchemical chaos", re.I)
@@ -437,7 +437,6 @@ def guide_info_for(quoted: set, names: dict, f: dict, online: bool = True, site:
 
 
 ELIXIR_RE = re.compile(r"эликсир|elixir", re.I)
-RESIST_NAME = "Настой всецветного сопротивления"
 
 
 def _drink_name(spell, name, forever):
@@ -653,7 +652,9 @@ def analyze_raid(raw: dict, avoidable: set | None = None) -> dict:
         seen = sum(uses.values())
         count = max(p["potions"] or 0, seen)
         rows.append({
-            **p, "damage": round(float(de.get("total", 0))), "dps": float(de.get("total", 0)) / dur,
+            **p, "server": actors.get(pid, {}).get("server"),
+            "early_deaths": sum(d["id"] == pid and not d.get("wipe_tail") for d in deaths),
+            "damage": round(float(de.get("total", 0))), "dps": float(de.get("total", 0)) / dur,
             "healing": round(float(he.get("total", 0))), "hps": float(he.get("total", 0)) / dur,
             "active": min(1.0, active) if active is not None else None,
             "parse": ranks.get(p["name"], ranks.get(pid)),
@@ -738,7 +739,7 @@ def analyze_raid(raw: dict, avoidable: set | None = None) -> dict:
     lanes = ["Смерти", "Героизм"] + [a["name"] for a in abilities if a["category"] != CAT_TANK][:4]
 
     extras = _raid_extras(raw, players, rows, deaths, casts_by, cast_tgt, last_hits, taken, tanks, dur, kill,
-                          rel, nm, owner, avoidable)
+                          rel, nm, owner, avoidable, schools, potion_uses, other_uses)
 
     # -------------------------------------------------------- что проверить
     act_vals = [x["active"] for x in rows if x["active"] is not None and x["role"] != "tank"]
@@ -835,7 +836,8 @@ def analyze_raid(raw: dict, avoidable: set | None = None) -> dict:
         ph = phase_at(phases, sp["t"])
         sp["phase"] = ph["n"] if ph else None
         sp["phase_t"] = round(sp["t"] - ph["t"], 1) if ph else None
-    info = {"code": code, "title": report.get("title", ""), "boss": f.get("name", ""), "phases": phases,
+    info = {"encounter": f.get("encounterID"), "started": report.get("startTime"),
+            "code": code, "title": report.get("title", ""), "boss": f.get("name", ""), "phases": phases,
             "difficulty": (f"{f['size']}, " if raw.get("site", "www") != "www" and f.get("size") else "")
                           + DIFFICULTY_NAMES.get(int(f.get("difficulty") or 0), str(f.get("difficulty"))),
             "site": raw.get("site", "www"),
@@ -933,6 +935,9 @@ def run_raid(client, url: str, fight=None, log=print, avoidable: set | None = No
         R["extras"]["roster_cds"] = roster_cds(raw, R, talent_data)
     except Exception as e:  # noqa: BLE001
         log(f"Кулдауны состава не определены: {e}")
+    if raw.get("site") == "forever":
+        from .forever_review import survival
+        R["extras"]["survival"] = survival(R["extras"])
     try:  # окна на боссе: описание способности — усиливает ли урон по боссу
         from .raid_burst import enrich_windows
         if "error" not in (R["extras"].get("burst") or {"error": 1}):
@@ -1068,7 +1073,7 @@ def _raid_casts(raw, players, casts_by, nm):
 
 
 def _raid_extras(raw, players, rows, deaths, casts_by, cast_tgt, last_hits, taken, tanks, dur, kill,
-                 rel, nm, owner, avoidable) -> dict:
+                 rel, nm, owner, avoidable, schools, potion_uses, other_uses) -> dict:
     issues: dict[int, list] = defaultdict(list)
     site = raw.get("site", "www")
     forever = site == "forever"
@@ -1077,7 +1082,7 @@ def _raid_extras(raw, players, rows, deaths, casts_by, cast_tgt, last_hits, take
     # 1. Расходники на пулле (ауры из CombatantInfo)
     from .forever_saves import RESIST_FLASK_ITEM
     from .wowhead import forever_item_url, mechanic_url
-    from .raid_tank import _school
+    from .forever_review import protection
 
     cons = {}
     other_flasks = defaultdict(set)
@@ -1115,6 +1120,11 @@ def _raid_extras(raw, players, rows, deaths, casts_by, cast_tgt, last_hits, take
                      "rune": any(RUNE_RE.search(n or "") for n in names)}
     for row in rows:
         status = cons.get(row["id"])
+        if forever:
+            names = set(status["chemistry"] if status else [])
+            names.update(potion_uses[row["id"]])
+            names.update(other_uses[row["id"]])
+            row["protection"] = protection(names, taken[row["id"]], schools)
         row["pull_chemistry"] = (", ".join(status["chemistry"]) or "Не обнаружена") if status else "Нет данных"
     if cons:
         no_flask = [players[p]["name"] for p, c in cons.items() if not c["flask"]]
@@ -1139,7 +1149,6 @@ def _raid_extras(raw, players, rows, deaths, casts_by, cast_tgt, last_hits, take
             for (name, item), who in sorted(other_flasks.items(), key=lambda entry: entry[0][0])
         ]
         out["consumables"]["unknown_auras"] = sorted(p["name"] for pid, p in players.items() if pid not in cons)
-    schools = _school(raw) if forever else {}
 
     # 2. Пики урона по рейду и рейдовые кулдауны лекарей
     per_s = defaultdict(float)

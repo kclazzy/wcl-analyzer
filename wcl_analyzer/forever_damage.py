@@ -109,4 +109,5 @@ def spike_coverage(spikes, schools, spans, players, casts_by_save, known):
         covered = active_saves(hits, schools, spans, players, casts_by_save, spike["time"])
         spike["covered_by"] = spike["covered_self"] = [f"{c['name']} ({c['player']})" for c in covered]
         # active_saves уже убрал повторы ударов для каждой пары (игрок, сейв).
+        spike["covered_players"] = sorted({c["pid"] for c in covered})
         spike["covered_ids"] = sorted(c["id"] for c in covered)

@@ -197,13 +197,23 @@ jobs:
             done
             exit 1
           fi
-      - name: Проверка подписи APK
+      - name: Отдельный APK для установки рядом со старой версией
         run: |
-          "$WCL_ANDROID_BUILD_TOOLS/apksigner" verify --print-certs android/bin/*.apk
+          mkdir packages
+          mv android/bin/*.apk packages/WCL-Analyzer.apk
+          cd android
+          sed -i -e 's/^package.domain = .*/package.domain = org.wclanalyzer.parallel/' \
+                 -e 's/^title = .*/title = WCL Parallel/' -e 's/^p4a.port = .*/p4a.port = 8766/' buildozer.spec
+          sed -i 's/8765/8766/g' main.py
+          buildozer -v android release > parallel.log 2>&1 || { tail -40 parallel.log; exit 1; }
+          mv bin/*.apk ../packages/WCL-Analyzer-Parallel.apk
+      - name: Проверка подписи и независимой установки
+        run: |
+          python tests/test_parallel_apk.py "$WCL_ANDROID_BUILD_TOOLS" packages/WCL-Analyzer.apk packages/WCL-Analyzer-Parallel.apk
       - uses: actions/upload-artifact@v4
         with:
           name: WCL-Analyzer-Android
-          path: android/bin/*.apk
+          path: packages/*.apk
 
   # После каждой успешной сборки main — выпуск с прямыми ссылками (без входа в GitHub и без zip):
   # программа сама проверяет его кнопкой «Проверить обновления». Публикует и ручной запуск на main
@@ -234,7 +244,7 @@ jobs:
       - name: Файлы выпуска
         run: |
           cp "out/WCL-Analyzer-Windows/WCL Analyzer.exe" WCL-Analyzer.exe
-          cp out/WCL-Analyzer-Android/*.apk WCL-Analyzer.apk
+          cp out/WCL-Analyzer-Android/*.apk .
       - name: Архив кода и update.json
         run: |
           zip -qr wcl_analyzer-code.zip wcl_analyzer -x '*/__pycache__/*' '*.pyc'
@@ -259,11 +269,13 @@ jobs:
           make_latest: true
           body: |
             Скачать: WCL-Analyzer.apk — для телефона, WCL-Analyzer.exe — для ПК.
-            Уже установленная программа обновляется сама: «Проверить обновления» внизу страницы.
+            При конфликте подписей WCL-Analyzer-Parallel.apk ставится отдельно. У него свои данные.
+            Обновление кода в установленном приложении доступно через кнопку «Проверить обновления» внизу страницы.
             <!--update ${{ env.UPDATE_JSON }} -->
           files: |
             WCL-Analyzer.exe
             WCL-Analyzer.apk
+            WCL-Analyzer-Parallel.apk
             wcl_analyzer-code.zip
             update.json
 

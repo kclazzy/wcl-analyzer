@@ -78,7 +78,7 @@ def run_raid_saves(client, url: str, log=print, progress=lambda x: None, talent_
         base = i / len(chosen)
         try:
             R = run_raid(client, url, int(f["id"]), log=lambda m: log("    " + m), avoidable=avoidable,
-                         talent_data=talent_data, save_talents=save_talents, mythic=False,
+                         talent_data=talent_data, save_talents=save_talents, mythic=False, death_review=False,
                          progress=lambda x, b=base: progress(b + x / len(chosen)))
         except Exception as e:  # noqa: BLE001 — один босс не должен ронять остальные
             if "лимит" in str(e).lower():  # кончился часовой лимит WCL — дальше не идём, уже скачанное в кэше

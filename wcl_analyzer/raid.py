@@ -545,6 +545,7 @@ def analyze_raid(raw: dict, avoidable: set | None = None) -> dict:
     taken: dict[int, dict[int, list]] = defaultdict(lambda: defaultdict(lambda: [0.0, 0]))
     hits_by_ab: dict[int, list[float]] = defaultdict(list)
     hit_players: dict[int, list[tuple[float, int]]] = defaultdict(list)
+    death_hits = defaultdict(list)
     last_hits: dict[int, list[tuple[float, int, float]]] = defaultdict(list)
     for ev in raw.get("taken", []):
         if ev.get("type") != "damage":
@@ -561,6 +562,8 @@ def analyze_raid(raw: dict, avoidable: set | None = None) -> dict:
         hits_by_ab[ab].append(t)
         hit_players[ab].append((t, tgt))
         last_hits[tgt].append((t, ab, a))
+        if raw.get("death_events"):
+            death_hits[tgt].append(ev)
     total_taken = sum(d for per in taken.values() for d, _ in per.values()) or 1.0
 
     tanks = {pid for pid, p in players.items() if p["role"] == "tank"}
@@ -627,11 +630,14 @@ def analyze_raid(raw: dict, avoidable: set | None = None) -> dict:
             src[ab] += a
         before = [nm(ab) for tt, ab in casts_by[pid] if t - 10 <= tt <= t][-5:]
         first_death.setdefault(pid, t)
-        deaths.append({"t": t, "time": _fmt_t(t), "player": players[pid]["name"], "id": pid,
+        deaths.append({"ability_id": kab, "t": t, "time": _fmt_t(t), "player": players[pid]["name"], "id": pid,
                        "role": players[pid]["role_ru"], "spec": players[pid]["spec"], "cls": players[pid]["cls"],
                        "ability": nm(kab) if kab is not None else "неизвестно (удара перед смертью в логе нет)",
                        "sources": [{"name": nm(ab), "damage": round(v)} for ab, v in src.most_common(3)],
                        "last_casts": before, "wipe_tail": (not kill) and t >= dur - WIPE_TAIL_S})
+    if raw.get("death_events"):
+        from .forever_deaths import timelines
+        timelines(raw, deaths, death_hits, nm, actors, schools, rel, dur)
     for i, d in enumerate(deaths):
         d["n"] = i + 1
         d["first"] = i == 0
@@ -924,8 +930,11 @@ def _pull_trend(pulls: list[dict], death_abs: dict[int, list]) -> dict:
 
 def run_raid(client, url: str, fight=None, log=print, avoidable: set | None = None,
              compare_top: bool = True, progress=lambda x: None, talent_data=None,
-             save_talents: bool = True, mythic: bool = True) -> dict:
+             save_talents: bool = True, mythic: bool = True, death_review: bool = True) -> dict:
     raw = fetch_raid_raw(client, url, fight, log, pull_deaths=compare_top)
+    if death_review and raw.get("site") == "forever":
+        from .forever_deaths import fetch
+        raw["death_events"] = fetch(client, raw, log)
     R = analyze_raid(raw, avoidable)
     try:  # кулдауны состава — для плана сейвов на следующий пулл
         from .raid_cds import roster_cds
@@ -938,6 +947,9 @@ def run_raid(client, url: str, fight=None, log=print, avoidable: set | None = No
     if raw.get("site") == "forever":
         from .forever_review import survival
         R["extras"]["survival"] = survival(R["extras"])
+        if raw.get("death_events"):
+            from .forever_deaths import cooldowns
+            cooldowns(R)
     try:  # окна на боссе: описание способности — усиливает ли урон по боссу
         from .raid_burst import enrich_windows
         if "error" not in (R["extras"].get("burst") or {"error": 1}):

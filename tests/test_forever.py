@@ -553,7 +553,63 @@ def test_available_saves():
     assert survival(data) == {"1": dict(eligible=1, covered=0, missed=["Волна"])}
 
 
+def test_death_review():
+    from wcl_analyzer.api import WCLError
+    class Client(ForeverClient):
+        unavailable = False
+
+        def events(self, *args, **kwargs):
+            if args[4] in ("Healing", "Buffs") and "target.id" in (kwargs.get("filter_expression") or ""):
+                if self.unavailable:
+                    raise WCLError("Недоступно")
+                return healing if args[4] == "Healing" else buffs
+            return super().events(*args, **kwargs)
+
+    c = Client()
+    c._no_batch = True
+    f = c.fights[-1]
+    pid = PID["Брам"]
+    g = c._gen(f["id"])
+
+    def event(t, typ, sid, src=BOSS, **kw):
+        return dict(timestamp=f["startTime"]+t, type=typ, abilityGameID=sid, targetID=pid, sourceID=src, **kw)
+
+    g["combatant"] = [{"timestamp": f["startTime"], "type": "combatantinfo", "sourceID": pid, "auras": [{"ability": 17629}, {"ability": 17543}]}]
+    g["deaths"] = [event(t, "death", WAVE, killingAbilityGameID=WAVE) for t in (20000, 26000)]
+    g["taken"] = [event(t, "damage", WAVE, amount=100, absorbed=25) for t in (9999, 10000, 20000, 20001)]
+    g["taken"].append(event(17000, "damage", 1309636, amount=300))
+    g["casts"] = [event(11000, "cast", 1020, pid)]
+    healing = [event(12000, "heal", SHARDS, PID["Игрок"], amount=80, overheal=40),
+               dict(event(13000, "heal", SHARDS, amount=10), targetID=PID["Игрок"])]
+    buffs = [event(5000, "applybuff", 17543, pid), event(19000, "removebuff", 17543, pid),
+             event(11000, "applybuff", 1020, pid)]
+    g["personal_buffs"] = buffs
+
+    def reviews():
+        raid = run_raid(c, DEMO_URL, log=lambda *_: None, talent_data=[], compare_top=False)
+        return [d["review"] for d in raid["deaths"]]
+
+    first, second = reviews()
+    assert (first["damage"], first["absorbed"], first["healing"]) == (200, 50, 80)
+    assert [e["ms"] for e in first["events"]] == [-10000, -9000, -9000, -8000, -1000, 0]
+    assert first["events"][3]["source"] == "Игрок"
+    assert "/forever/ru/spell=" in first["events"][0]["url"]
+    assert "Божественный щит" in first["active"] and "Божественный щит" in first["protected"]
+    assert "Настой всецветного сопротивления" in first["active"]
+    assert not any("огня" in name for name in first["active"])
+    assert second["damage"] == 100 and second["healing"] == 0
+    assert not second["active"] and second["cooldown"] and not second["ready"]
+    c.unavailable = True
+    partial = reviews()[0]
+    assert partial["healing"] is None and partial["active"] is None and partial["damage"] == 200
+    assert partial["protected"]
+    g["casts"] = []
+    g["personal_buffs"] = []
+    assert reviews()[0]["ready"]
+
+
 if __name__ == "__main__":
+    test_death_review()
     test_available_saves()
     test_named_consumables()
     test_combined_report_site()

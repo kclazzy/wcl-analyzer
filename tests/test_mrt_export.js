@@ -114,7 +114,7 @@ assert.equal(context.scoreText({covered:1,eligible:4}),"25% (1/4)");
 assert.equal(context.scoreText(undefined),"—");
 assert.ok(!context.scoreText({covered:"<img>",eligible:4}).includes("<img>"));
 
-vm.runInContext(code("function deathPanel(", "function renderRaid(R)"), context);
+vm.runInContext(code("function rotationPeers(", "function renderRaid(R)"), context);
 assert.equal(context.deathPanel([{player:"А"}]), "");
 const selector = context.deathPanel([{n:1, player:"А", time:"0:20", review:{}},
                                      {n:2, player:"А", time:"0:26", review:{}}]);
@@ -139,3 +139,14 @@ assert.match(context.mechanicLink("Shadow Barrage",shadow,"forever"),/forever\/r
 vm.runInContext(code("const reportCode =", "async function histTx("), context);
 assert.notEqual(context.fightKey(savedFight), context.fightKey({...savedFight,params:{...savedFight.params,
   url:"https://www.warcraftlogs.com/reports/ABCDEFGH"}}));
+
+const mage = {id:1,cls:"Mage",spec:"Frost",role:"dps",name:"Mage",rotation:{count:4,spells:[{id:116,count:4}]}};
+const peer = {...mage,id:2,rotation:{count:2,spells:[{id:116,count:2}]}};
+const other = {...mage,id:3,spec:"Fire"};
+const roster = [mage,peer,other,{...mage,id:4,rotation:{count:0,spells:[]}}];
+assert.equal(context.rotationPeers(roster,mage).length,1);
+assert.equal(context.rotationPeers(roster,other).length,0);
+assert.equal(context.rotationPeers(roster,{...mage,spec:""}).length,0);
+assert.equal(context.rotationMedian([peer,mage],116),3);
+assert.equal(context.rotationMedian([peer,mage],999),0);
+assert.equal(context.rotationMedian([],116),null);

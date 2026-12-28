@@ -738,6 +738,7 @@ def test_fight_mode():
     comparison = workbook["Игроки × боссы"]
     assert comparison.max_row >= len(b0["players"]) + 1
     assert "Зелья за бой" in [cell.value for row in comparison for cell in row]
+    assert {"Процентиль WCL", "По экипировке", "Касты в минуту"} <= {c.value for row in comparison for c in row}
     assert "Урон рейда" in names
     assert b0["summary"]["incoming"]["total"] == sum(p["taken"] for p in b0["players"])
     assert any(n.startswith("1." + b0["info"]["boss"][:10]) and " — " in n for n in names), names

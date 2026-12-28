@@ -37,7 +37,8 @@ def write_player_comparison(wb, raids):
     review = REVIEW_HEADERS if "survival" in raids[0].get("extras", {}) else []
     s = Sheet(wb, "Игроки × боссы", raids[0]["info"]["demo"],
               {"A": 22, "B": 10, "C": 15, "D": 13, "E": 28, "F": 18, "G": 12, "H": 12,
-               "I": 15, "J": 12, "K": 12, "L": 48, "M": 48, "N": 48, "O": 20, "P": 26, "Q": 24, "R": 48, "S": 55})
+               "I": 15, "J": 12, "K": 12, "L": 48, "M": 48, "N": 48, "O": 20, "P": 26, "Q": 24, "R": 48, "S": 55,
+               "T": 20, "U": 20, "V": 20})
     s.title("Игроки × боссы", "Показаны разобранные бои. Эффекты на пулле и применения зелий учитываются отдельно.")
     rows = []
     for raid in raids:
@@ -48,9 +49,13 @@ def write_player_comparison(wb, raids):
                          p["potions"], p["pull_chemistry"], p["potion_names"], p["other_uses"]])
             if review:
                 rows[-1].extend(_review_values(raid, p))
-    first, last = s.table(["Игрок", "ID WCL", "Класс", "Роль", "Босс", "Сложность", "DPS", "HPS",
-                           "Получено урона", "Смерти", "Зелий", "Химия на пулле", "Зелья за бой", "Другие применения", *review], rows)
-    s.ws.auto_filter.ref = f"A{first - 1}:{get_column_letter(14 + len(review))}{last}"
+            rotation = p.get("rotation") or {}
+            rows[-1].extend([p.get("parse"), p.get("bracket"), rotation["cpm"] if rotation.get("count") else None])
+    headers = ["Игрок", "ID WCL", "Класс", "Роль", "Босс", "Сложность", "DPS", "HPS",
+               "Получено урона", "Смерти", "Зелий", "Химия на пулле", "Зелья за бой", "Другие применения", *review,
+               "Процентиль WCL", "По экипировке", "Касты в минуту"]
+    first, last = s.table(headers, rows)
+    s.ws.auto_filter.ref = f"A{first - 1}:{get_column_letter(len(headers))}{last}"
     s.ws.freeze_panes = f"B{first}"
     totals = Sheet(wb, "Урон рейда", raids[0]["info"]["demo"],
                    {"A": 30, "B": 20, **{c: 18 for c in "CDEFGHIJK"}})

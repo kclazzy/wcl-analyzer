@@ -158,7 +158,11 @@ tr.noise td{color:var(--muted)}
 
 /* Таблицы */
 .tw{overflow-x:auto}
-.raid-compare summary{cursor:pointer;font-size:19px;font-weight:700}
+.rot-list{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0}
+.rot-list button{border:1px solid var(--line);border-radius:8px;padding:8px;background:var(--panel);color:var(--ink);cursor:pointer}
+.rot-list button[aria-selected=true]{outline:2px solid var(--you);font-weight:bold}
+.rotations input{width:100%;padding:10px;border-radius:8px;border:1px solid var(--line);font-size:16px}
+.rotations summary,.raid-compare summary{cursor:pointer;font-size:19px;font-weight:700}
 .raid-compare .tpgrid{align-items:end;grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr));margin:16px 0}
 .raid-compare input{box-sizing:border-box;width:100%;padding:11px 10px;border:1px solid var(--line);border-radius:var(--r-sm);font-size:16px}
 .raid-compare th,.raid-compare td{min-width:125px;vertical-align:top}
@@ -1479,6 +1483,7 @@ function raidComparisonPanel(R){
       <label>Показатель<select data-metric>
         ${raids.some(k=>R.parts[k].info.site==="forever") ? '<option value="survival">Выживаемость</option><option value="protection">Химия по школам</option>' : ""}
         <option value="chemistry" selected>Химия</option><option value="dps">DPS</option><option value="hps">HPS</option>
+        <option value="parse">Процентиль WCL</option><option value="bracket">Процентиль по экипировке</option><option value="cpm">Касты в минуту</option>
         <option value="taken">Полученный урон</option><option value="deaths">Смерти</option>
         <option value="active">Активность</option><option value="interrupts">Прерывания</option>
       </select></label>
@@ -1503,6 +1508,8 @@ function bindRaidComparison(panel, R){
     if (metric.value === "survival") return scoreText(scoreOf(raids[index],p));
     if (metric.value === "protection") return '<div class="chem">'+esc(p.protection || "—")+'</div>';
     const value = p[metric.value];
+    if (metric.value === "parse" || metric.value === "bracket") return pctChip(value);
+    if (metric.value === "cpm") return p.rotation?.count ? num(p.rotation.cpm,2) : "—";
     if (metric.value === "active") return value == null ? "Нет данных" : pct(value);
     if (metric.value !== "chemistry") return value == null ? "Нет данных" : num(value);
     const potions = p.potion_names || (p.potions ? "Название неизвестно ×" + p.potions : "Нет данных");
@@ -2554,6 +2561,87 @@ function renderKicks(K, el){
         r.wasted >= 3 ? `<span class="worse">${num(r.wasted)}</span>` : num(r.wasted)]), {num:[2,3,4], empty:"Прерываний не было."}))}`;
 }
 
+function rotationPeers(roster,p){
+  if (!p.spec || !p.cls) return [];
+  return roster.filter(x=>x.id!==p.id && x.cls===p.cls && x.spec===p.spec && x.role===p.role && x.rotation?.count);
+}
+
+function rotationMedian(peers,id){
+  if (!peers.length) return null;
+  const counts = peers.map(p=>p.rotation.spells.find(s=>s.id===id)?.count || 0).sort((a,b)=>a-b);
+  const mid = Math.floor(counts.length/2);
+  return counts.length%2 ? counts[mid] : (counts[mid-1]+counts[mid])/2;
+}
+
+function rotationPanel(R){
+  if (!R.players.some(p=>p.rotation)) return "";
+  return `<details class="box rotations"><summary>Ротации всех игроков · ${R.players.length}</summary>
+    <p class="hint">Число рядом с именем — процентиль результата на Warcraft Logs. Прочерк означает, что рейтинга нет. На вайпах доступны только данные боя.</p>
+    <div class="tpgrid"><label>Роль<select data-rotation-role><option value="">Все роли</option><option value="tank">Танки</option><option value="healer">Лекари</option><option value="dps">DPS</option></select></label>
+    <label>Игрок<input data-rotation-search type="search" placeholder="Поиск по имени"></label></div>
+    <div class="rot-list" role="tablist" aria-label="Ротация игрока"></div>
+    <div role="tabpanel" id="rotation-detail"></div></details>`;
+}
+
+function rotationDetail(R,p,site){
+  const r = p.rotation, peers = rotationPeers(R.players,p);
+  const names = new Map(r.spells.map(s=>[s.id,s.name]));
+  const header = `<h3>${esc(p.name)} · ${esc(who(p.cls,p.spec))} · ${esc(p.role_ru)}</h3>
+    <p>Процентиль WCL ${pctChip(p.parse)} · По экипировке ${pctChip(p.bracket)}</p>
+    <p>${num(p.dps)} DPS · ${num(p.hps)} HPS · Смертей ${num(p.deaths)} · Активность ${p.active==null?"—":pct(p.active)}</p>`;
+  if (!r.count) return header+'<p class="empty">В журнале нет личных применений способностей.</p>';
+  const opener = r.opener.map(x=>esc(num(x.t,2))+" с · "+esc(names.get(x.id))).join(" → ");
+  const mine = new Map(r.spells.map(s=>[s.id,s.count]));
+  for (const other of peers) for (const s of other.rotation.spells) names.set(s.id,s.name);
+  const rows = [...names].map(([id,name])=>{
+    const count = mine.get(id) || 0, mid = rotationMedian(peers,id);
+    return [mechanicLink(name,null,site,id),num(count),num(count*60/R.info.duration_s,2),
+      mid==null?"—":num(mid,1),mid==null?"—":sgn(count-mid,v=>num(v,1))];
+  });
+  return header+`<p><b>${num(r.count)} применений · ${num(r.cpm,2)} в минуту</b></p>
+    <h3>Первые действия</h3><p>${opener}</p>
+    <h3>Частота применения</h3><p class="hint">${peers.length ?
+      "Медиана по другим участникам той же специализации и роли с записями кастов ("+peers.length+"). Разница в числе применений может зависеть от заданий и времени жизни." :
+      "В этом бою нет других игроков той же специализации и роли с данными для сравнения."}
+      Частота за всё время боя без автоатак и действий питомцев. Включает расходники.</p>
+      ${table(["Способность","Касты","В минуту","Медиана","Разница"],rows,{num:[1,2,3,4]})}`;
+}
+
+function bindRotations(root,R,site){
+  const list = root.querySelector(".rot-list"), detail = root.querySelector("#rotation-detail");
+  const search = root.querySelector("input"), role = root.querySelector("select");
+  let selected;
+  function selectPlayer(p){
+    selected = p?.id;
+    for (const btn of list.children) {
+      const current = btn.id === "rot-player-"+selected;
+      btn.setAttribute("aria-selected",String(current));
+      btn.tabIndex = current ? 0 : -1;
+    }
+    if (p) detail.setAttribute("aria-labelledby","rot-player-"+p.id);
+    else detail.removeAttribute("aria-labelledby");
+    detail.innerHTML = p ? rotationDetail(R,p,site) : '<p class="empty">Нет игроков по выбранному фильтру.</p>';
+  }
+  function draw(){
+    const players = R.players.filter(p=>p.rotation && (!role.value || p.role===role.value) &&
+      p.name.toLowerCase().includes(search.value.trim().toLowerCase()));
+    list.innerHTML = players.map(p=>`<button role="tab" type="button" aria-controls="rotation-detail" id="rot-player-${esc(p.id)}"><i class="role ${esc(p.role)}"></i>${esc(p.name)} ${pctChip(p.parse)}</button>`).join("");
+    [...list.children].forEach((btn,i)=>{
+      btn.onclick = () => selectPlayer(players[i]);
+      btn.onkeydown = e=>{
+        if (!["ArrowLeft","ArrowRight"].includes(e.key)) return;
+        e.preventDefault();
+        const next = list.children[(i+(e.key==="ArrowLeft"?-1:1)+players.length)%players.length];
+        next.focus();
+        next.click();
+      };
+    });
+    selectPlayer(players.find(p=>p.id===selected) || players[0]);
+  }
+  role.onchange = search.oninput = draw;
+  root.ontoggle = () => { if (root.open && !detail.innerHTML) draw(); };
+}
+
 function deathPanel(deaths){
   if (!deaths.some(d=>d.review)) return "";
   return `<div class="box"><h3>Последние 10 секунд перед смертью</h3>
@@ -2624,6 +2712,7 @@ function renderRaid(R){
       ${topIssues(R.issues).length ? `<h3 style="margin-top:16px">Кому что поправить</h3>` + topIssues(R.issues).map(i=>`<div class="issue"><div class="who"><b>${esc(i.player)}</b><span>${esc(i.role)}, ${esc(who(i.cls, i.spec))}</span></div>
           <div class="gwrap">${guideText(i.text, R.guide_links, R.guide_videos, guideInfo)}${guideDesc(i.text, guideInfo)}</div><span class="sev s${i.severity}">${i.kind?esc(i.kind):""}</span></div>`).join("") : ""}
     </div>
+    ${rotationPanel(R)}
     ${reviewForever(R)}
     <details class="more" id="more"><summary>Подробности: полученный урон и сейвы, игроки, механики, смерти, пуллы</summary>
     <div class="legend raidleg"><span><i class="role tank"></i>Танк</span><span><i class="role healer"></i>Лекарь</span><span><i class="role dps"></i>DPS</span></div>
@@ -2631,6 +2720,8 @@ function renderRaid(R){
     ${tabs.map(([k],i)=>`<div class="panel ${i==0?"on":""}" role="tabpanel" id="p-${k}" aria-labelledby="t-${k}"></div>`).join("")}
     </details>`;
   el.hidden = false;
+  const rotations = el.querySelector(".rotations");
+  if (rotations) bindRotations(rotations,R,site);
   const week = el.querySelector("[data-week]");
   if (week) week.onclick = async () => {
     week.disabled = true;

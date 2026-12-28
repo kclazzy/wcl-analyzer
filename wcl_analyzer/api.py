@@ -319,7 +319,7 @@ class WCLClient:
             return tok
         r = None
         for url in dict.fromkeys([TOKEN_URL if self.site == "www" else token_url(self.site), TOKEN_URL]):
-            r = self.session.post(url, data={"grant_type": "client_credentials"},
+            r = self._request(url, data={"grant_type": "client_credentials"},
                                   auth=(self.client_id, self.client_secret), timeout=30)
             if r.status_code == 200:
                 break
@@ -417,8 +417,27 @@ class WCLClient:
                 "https://forever.warcraftlogs.com/profile и снова выберите WoW Forever.")
         return WCLError(f"WCL API вернул {response.status_code}: {detail[:300]}")
 
+    def _request(self, url: str, **kwargs):
+        """Повтор безопасен при сбое DNS — соединение с сервером ещё не установлено."""
+        from urllib.parse import urlsplit
+        host = urlsplit(url).hostname
+        for attempt in range(3):
+            try:
+                return self.session.post(url, **kwargs)
+            except requests.exceptions.ConnectionError as exc:
+                if not any(marker in str(exc) for marker in (
+                    "NameResolutionError", "Failed to resolve", "No address associated with hostname",
+                    "Temporary failure in name resolution", "Name or service not known", "getaddrinfo failed",
+                )):
+                    raise
+                if attempt == 2:
+                    raise WCLError(f"Не удалось определить адрес {host} (DNS) за 3 попытки. "
+                                   "Проверьте сеть или переключитесь между Wi-Fi и мобильным интернетом, "
+                                   "затем повторите разбор.") from exc
+                time.sleep(2 ** attempt)
+
     def _post(self, query: str, variables: dict):
-        r = self.session.post(
+        r = self._request(
             self.api_url,
             json={"query": query, "variables": variables},
             headers={"Authorization": f"Bearer {self.token()}"},
@@ -459,7 +478,7 @@ class WCLClient:
         q = "query { rateLimitData { limitPerHour pointsSpentThisHour pointsResetIn } }"
         # Один прямой запрос: мимо семафора (его делают потоки, ждущие сброса внутри своего слота)
         # и без повторов при 429 — иначе при исчерпанном лимите он вызывал бы сам себя бесконечно.
-        r = self.session.post(self.api_url, json={"query": q}, headers={"Authorization": f"Bearer {self.token()}"},
+        r = self._request(self.api_url, json={"query": q}, headers={"Authorization": f"Bearer {self.token()}"},
                               timeout=30)
         if r.status_code != 200:
             raise self._http_error(r)

@@ -121,6 +121,28 @@ def test_reset_and_missing_auras():
     assert "Игрок" not in cons["no_flask"] and "Игрок" in cons["unknown_auras"], cons
 
 
+def test_dns_recovery():
+    from requests.exceptions import ConnectionError
+    client = WCLClient("test", "test", None).for_site("forever")
+    failure = ConnectionError("Max retries exceeded (Caused by NameResolutionError: Failed to resolve 'forever.warcraftlogs.com')")
+    reply = Response()
+    reply.status_code = 200
+    reply._content = b'{"data":{"ok":true}}'
+    with patch.object(client, "token", return_value="token"), patch("wcl_analyzer.api.time.sleep"), \
+         patch.object(client.session, "post", side_effect=[failure, reply]) as send:
+        assert client.query("query { ok }", use_cache=False)["ok"]
+        assert [c.args[0] for c in send.call_args_list] == ["https://forever.warcraftlogs.com/api/v2/client"] * 2
+    with patch.object(client, "token", return_value="token"), patch("wcl_analyzer.api.time.sleep"), \
+         patch.object(client.session, "post", side_effect=failure) as send:
+        try:
+            client.query("query { ok }", use_cache=False)
+        except WCLError as e:
+            assert "DNS" in str(e) and "forever.warcraftlogs.com" in str(e) and "Max retries" not in str(e)
+        else:
+            raise AssertionError("Сбой DNS не должен считаться успехом")
+        assert send.call_count == 3
+
+
 def test_api_opt_in():
     client = WCLClient("test", "test", None).for_site("forever")
     reply = Response()
@@ -687,6 +709,7 @@ if __name__ == "__main__":
     test_plan_matches_damage_and_targets()
     test_roster_talents()
     test_reset_and_missing_auras()
+    test_dns_recovery()
     test_api_opt_in()
     test_forever_wowhead_links()
     test_wowhead_uses_the_report_version()
